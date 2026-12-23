@@ -1145,6 +1145,24 @@ private slots:
         QVERIFY(!Ssh::isFinal(""));
     }
 
+    void connectionsThatAreOverLeaveNothingBehind() {
+        QTemporaryDir dir;
+        QProcess over;
+        over.start("sleep", {"0.1"});
+        QVERIFY(over.waitForStarted());
+        const QString gone = dir.filePath("tried-" + QString::number(over.processId()));
+        QVERIFY(over.waitForFinished());
+        const QString running = dir.filePath("tried-" + QString::number(QCoreApplication::applicationPid()));
+        const QStringList kept{running, dir.filePath("tunnel-a.tried"), dir.filePath("tried-x")};
+        QVERIFY(write(gone, ""));
+        for (const QString &path : kept)
+            QVERIFY(write(path, ""));
+        Ssh::clearMarkers(dir.path());
+        QVERIFY(!QFile::exists(gone));
+        for (const QString &path : kept)
+            QVERIFY2(QFile::exists(path), qPrintable(path));
+    }
+
     void aTunnelHasAnAddressForTheBrowser() {
         Tunnel tunnel{"t", "", "1", false, "127.0.0.1", 9000, "10.0.0.5", 80, false};
         QCOMPARE(Browse::url(tunnel, false), QString("http://localhost:9000"));

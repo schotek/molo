@@ -139,6 +139,16 @@ bool Ssh::makeRuntimeDirectory() {
     return QDir().mkpath(runtime) && QFile::setPermissions(runtime, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
 }
 
+void Ssh::clearMarkers(const QString &directory) {
+    const QDir runtime(directory);
+    for (const QString &name : runtime.entryList({"tried-*"}, QDir::Files)) {
+        bool number = false;
+        const pid_t ssh = name.mid(int(qstrlen("tried-"))).toInt(&number);
+        if (number && ssh > 0 && kill(ssh, 0) != 0 && errno == ESRCH)
+            QFile::remove(runtime.filePath(name));
+    }
+}
+
 QString Ssh::tunnelFile(const QString &tunnel, const QString &kind) {
     return runtimeDirectory() + "/tunnel-" + tunnel + '.' + kind;
 }
@@ -173,6 +183,7 @@ int become(const Host &host, const QStringList &arguments, const QString &progra
     qputenv(askpassVariable, host.identity.isEmpty() ? QByteArray("none") : host.identity.toUtf8());
     // exec keeps the process id, so a marker left by an older ssh goes first.
     QFile::remove(triedFile(getpid()));
+    Ssh::clearMarkers(Ssh::runtimeDirectory());
 
     std::vector<QByteArray> bytes{"ssh"};
     for (const QString &argument : arguments)

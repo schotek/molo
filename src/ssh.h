@@ -23,6 +23,9 @@ QStringList tunnelArguments(const Tunnel &tunnel, const Host &host, const QStrin
 // a shared connection's socket is logged in.
 QString runtimeDirectory();
 bool makeRuntimeDirectory();
+// Removes what connections that are over have left there. They can't do it
+// themselves: Molo has become ssh by then.
+void clearMarkers(const QString &directory);
 // What a tunnel leaves there: its log, "tried" once it has started, and "up"
 // once it has worked.
 QString tunnelFile(const QString &tunnel, const QString &kind);
