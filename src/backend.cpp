@@ -21,6 +21,16 @@ QString folded(const QString &text) {
     return plain;
 }
 
+// The name as typed, or as a folder that differs only in case spells it, so
+// there aren't two that look the same.
+QString knownFolder(const Store &store, const QString &typed, const std::function<bool(const Host &)> &except) {
+    const QString name = Store::folderName(typed);
+    for (const Host &host : store.hosts)
+        if (!except(host) && host.folder.compare(name, Qt::CaseInsensitive) == 0)
+            return host.folder;
+    return name;
+}
+
 } // namespace
 
 Backend::Backend(const QString &directory, const QString &program, const Keyring &keyring, QObject *parent)
@@ -45,6 +55,11 @@ void Backend::reload() {
     order.setCaseSensitivity(Qt::CaseInsensitive);
     std::stable_sort(m_store.hosts.begin(), m_store.hosts.end(),
                      [&](const Host &a, const Host &b) { return order.compare(a.name(), b.name()) < 0; });
+    m_folders.clear();
+    for (const Host &host : std::as_const(m_store.hosts))
+        if (!host.folder.isEmpty() && !m_folders.contains(host.folder))
+            m_folders << host.folder;
+    std::sort(m_folders.begin(), m_folders.end(), order);
     emit hostsChanged();
 }
 
@@ -68,8 +83,8 @@ QVariantList Backend::hosts() const {
         QString detail = host.username.isEmpty() ? host.address : host.username + '@' + host.address;
         if (host.port != 22)
             detail += ':' + QString::number(host.port);
-        if (matches(host.name() + ' ' + detail))
-            shown << QVariantMap{{"id", host.id}, {"name", host.name()}, {"detail", detail}, {"ai", host.ai}};
+        if (matches(host.name() + ' ' + detail + ' ' + host.folder))
+            shown << QVariantMap{{"id", host.id}, {"name", host.name()}, {"detail", detail}, {"ai", host.ai}, {"folder", host.folder}};
     }
     return shown;
 }
@@ -103,7 +118,7 @@ QVariantMap Backend::host(const QString &id) const {
         tunnels += found && tunnel.host == host.id;
     return {{"id", host.id}, {"label", host.label}, {"name", host.name()}, {"address", host.address}, {"port", host.port},
             {"username", host.username}, {"hasPassword", !host.identity.isEmpty()}, {"sharedWith", sharedWith},
-            {"tunnels", tunnels}, {"ai", host.ai}};
+            {"tunnels", tunnels}, {"ai", host.ai}, {"folder", host.folder}};
 }
 
 void Backend::run(std::function<QString()> work, std::function<void()> done) {
@@ -154,7 +169,7 @@ void Backend::saveHost(const QVariantMap &fields, const QString &password, bool 
     const QString given = fields["id"].toString();
     const QString id = given.isEmpty() ? QUuid::createUuid().toString(QUuid::WithoutBraces) : given;
     const QString label = fields["label"].toString().trimmed();
-    const QVariant ai = fields["ai"];
+    const QVariant ai = fields["ai"], folder = fields["folder"];
     const QString directory = m_directory;
     const Keyring keyring = m_keyring;
     run([=]() -> QString {
@@ -178,6 +193,8 @@ void Backend::saveHost(const QVariantMap &fields, const QString &password, bool 
         host->username = username;
         if (ai.isValid())
             host->ai = ai.toBool();
+        if (folder.isValid())
+            host->folder = knownFolder(store, folder.toString(), [&](const Host &h) { return h.id == id; });
 
         QString added;
         if (!password.isEmpty()) {
@@ -197,6 +214,33 @@ void Backend::saveHost(const QVariantMap &fields, const QString &password, bool 
         }
         return {};
     }, [this, id] { emit hostSaved(id); });
+}
+
+void Backend::sortInto(const QString &folder, std::function<bool(const Host &)> which) {
+    if (busy())
+        return;
+    run([directory = m_directory, folder, which]() -> QString {
+        Store store;
+        QString error;
+        if (!Store::load(directory, &store, &error))
+            return tr("The hosts can't be read: %1").arg(error);
+        const QString name = knownFolder(store, folder, which);
+        for (Host &host : store.hosts)
+            if (which(host))
+                host.folder = name;
+        if (!store.save(directory, &error))
+            return tr("The hosts can't be saved: %1").arg(error);
+        return {};
+    }, [] {});
+}
+
+void Backend::moveHost(const QString &id, const QString &folder) {
+    sortInto(folder, [id](const Host &host) { return host.id == id; });
+}
+
+void Backend::renameFolder(const QString &from, const QString &to) {
+    if (!from.isEmpty())
+        sortInto(to, [from](const Host &host) { return host.folder == from; });
 }
 
 void Backend::removeHost(const QString &id) {

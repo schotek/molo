@@ -44,7 +44,7 @@ Tunnels::Tunnels(Backend *backend, TunnelUnits *units, QObject *parent)
 
 void Tunnels::update() {
     QList<QVariantMap> rows;
-    for (const QVariant &tunnel : list())
+    for (const QVariant &tunnel : arranged())
         rows << tunnel.toMap();
     m_rows.sync(rows);
     emit changed();
@@ -73,7 +73,7 @@ QVariantMap Tunnels::describe(const Tunnel &tunnel) const {
     return {{"id", tunnel.id}, {"name", tunnel.label.isEmpty() ? here : tunnel.label}, {"host", tunnel.host},
             // A remote one opens its port on the server, and leads back here.
             {"from", tunnel.remote ? via + ':' + QString::number(tunnel.bindPort) : here},
-            {"to", endpoint(tunnel.targetAddress, tunnel.targetPort)}, {"via", via}, {"remote", tunnel.remote},
+            {"to", endpoint(tunnel.targetAddress, tunnel.targetPort)}, {"via", via}, {"folder", host ? host->folder : QString()}, {"remote", tunnel.remote},
             {"unverified", tunnel.unverified}, {"state", now}, {"on", listens(now)},
             {"error", now != "failed" && now != "retrying" ? QString() : m_errors.contains(tunnel.id) ? m_errors[tunnel.id] : m_units->lastWords(tunnel.id)}};
 }
@@ -95,9 +95,45 @@ QVariantList Tunnels::list() const {
     QVariantList shown = all();
     shown.removeIf([this](const QVariant &value) {
         const QVariantMap t = value.toMap();
-        return !m_backend->matches(t["name"].toString() + ' ' + t["from"].toString() + ' ' + t["to"].toString() + ' ' + t["via"].toString());
+        return !m_backend->matches(t["name"].toString() + ' ' + t["from"].toString() + ' ' + t["to"].toString() + ' ' + t["via"].toString()
+                                   + ' ' + t["folder"].toString());
     });
     return shown;
+}
+
+QVariantList Tunnels::arranged() const {
+    QHash<QString, QVariantList> inside;
+    for (const QVariant &tunnel : list())
+        inside[tunnel.toMap()["folder"].toString()] << tunnel;
+    QVariantList rows = inside.value({});
+    for (const QString &folder : m_backend->folders()) {
+        const QVariantList tunnels = inside.value(folder);
+        if (tunnels.isEmpty())
+            continue;
+        QStringList ids;
+        bool on = false, trouble = false;
+        for (const QVariant &value : tunnels) {
+            const QVariantMap tunnel = value.toMap();
+            const QString now = tunnel["state"].toString();
+            ids << tunnel["id"].toString();
+            on |= tunnel["on"].toBool();
+            trouble |= now == "failed" || now == "retrying";
+        }
+        const bool closed = m_backend->filter().isEmpty() && m_closedFolders.contains(folder);
+        // No tunnel's id has a slash.
+        rows << QVariantMap{{"id", "folder/" + folder}, {"isFolder", true}, {"name", folder}, {"closed", closed},
+                            {"tunnels", ids}, {"on", on}, {"trouble", trouble}};
+        if (!closed)
+            rows << tunnels;
+    }
+    return rows;
+}
+
+void Tunnels::setClosedFolders(const QStringList &folders) {
+    if (folders == m_closedFolders)
+        return;
+    m_closedFolders = folders;
+    update();
 }
 
 int Tunnels::count() const { return int(m_backend->store().tunnels.size()); }

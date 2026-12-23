@@ -14,6 +14,9 @@ struct Host {
     QString identity;
     // Whether AI may use it, through `molo mcp`.
     bool ai = false;
+    // The folder it is sorted into in the list; empty for none. There is no
+    // list of folders: one is there as long as a host is in it.
+    QString folder = {};
 
     // Termius lets a host go without a name.
     QString name() const { return label.isEmpty() ? address : label; }
@@ -49,6 +52,9 @@ struct Store {
     // never mistaken for "no hosts" and written over.
     static bool load(const QString &directory, Store *store, QString *error);
     bool save(const QString &directory, QString *error) const;
+
+    // A folder's name on one line, without what can't be seen.
+    static QString folderName(const QString &typed);
 
     static Store fromJson(const QJsonObject &json);
     QJsonObject toJson() const;

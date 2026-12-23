@@ -1231,6 +1231,99 @@ private slots:
         QVERIFY(stats.unsupported());
     }
 
+    void hostsAreSortedIntoFolders() {
+        QTemporaryDir dir;
+        Store store;
+        store.hosts << Host{"1", "a", "10.0.0.1", 22, "root", ""} << Host{"2", "b", "10.0.0.2", 22, "root", ""}
+                    << Host{"3", "c", "10.0.0.3", 22, "root", ""};
+        QString error;
+        QVERIFY(store.save(dir.path(), &error));
+        FakeKeyring keys;
+        Backend backend(dir.path(), "molo", keys.keyring());
+        QSignalSpy failed(&backend, &Backend::failed);
+        QVERIFY(backend.folders().isEmpty());
+        backend.moveHost("1", "  Práce \n 10 ");
+        QTRY_COMPARE(backend.folders(), QStringList{"Práce 10"});
+        // One spelled in another case is the same one.
+        backend.moveHost("2", "práce 10");
+        QTRY_COMPARE(backend.host("2")["folder"].toString(), QString("Práce 10"));
+        QVariantMap third = backend.host("3");
+        third["folder"] = "Práce 9";
+        backend.saveHost(third, "", false);
+        QTRY_COMPARE(backend.folders(), (QStringList{"Práce 9", "Práce 10"}));
+        // What doesn't speak of folders leaves the host in its own.
+        third.remove("folder");
+        third["label"] = "changed";
+        backend.saveHost(third, "", false);
+        QTRY_COMPARE(backend.names()["3"].toString(), QString("changed"));
+        QCOMPARE(backend.host("3")["folder"].toString(), QString("Práce 9"));
+        // They are found by their folder.
+        backend.setFilter("prace 9");
+        QCOMPARE(backend.hosts().size(), 1);
+        backend.setFilter("");
+        // A new name, in another case only too; then both together; then none.
+        backend.renameFolder("Práce 10", "PRÁCE 10");
+        QTRY_COMPARE(backend.folders(), (QStringList{"Práce 9", "PRÁCE 10"}));
+        backend.renameFolder("PRÁCE 10", "práce 9");
+        QTRY_COMPARE(backend.folders(), QStringList{"Práce 9"});
+        QVERIFY(!backend.busy());
+
+        // An export has them. One from before folders leaves them as they are.
+        Backup backup;
+        QVERIFY(Backup::collect(dir.path(), keys.keyring(), &backup, &error));
+        QCOMPARE(backup.store.host("1")->folder, QString("Práce 9"));
+        for (Host &host : backup.store.hosts)
+            host.folder.clear();
+        Backup::Outcome outcome;
+        QVERIFY(backup.mergeInto(dir.path(), keys.keyring(), true, &outcome, &error));
+        QVERIFY(Store::load(dir.path(), &store, &error));
+        QCOMPARE(store.host("1")->folder, QString("Práce 9"));
+
+        backend.renameFolder("Práce 9", "");
+        QTRY_VERIFY(backend.folders().isEmpty());
+        QCOMPARE(backend.hostCount(), 3);
+        QCOMPARE(failed.size(), 0);
+    }
+
+    void tunnelsGoByTheFolderOfTheirHost() {
+        QTemporaryDir dir;
+        Store store;
+        store.hosts << Host{"1", "a", "10.0.0.1", 22, "root", "", false, "Work"} << Host{"2", "b", "10.0.0.2", 22, "root", ""};
+        store.tunnels << Tunnel{"x", "db", "1", false, "127.0.0.1", 28441, "localhost", 5432, false}
+                      << Tunnel{"y", "api", "1", false, "127.0.0.1", 28442, "localhost", 80, false}
+                      << Tunnel{"z", "web", "2", false, "127.0.0.1", 28443, "localhost", 80, false};
+        QString error;
+        QVERIFY(store.save(dir.path(), &error));
+        FakeKeyring keys;
+        Backend backend(dir.path(), "molo", keys.keyring());
+        FakeUnits units;
+        Tunnels tunnels(&backend, &units);
+        auto ids = [&] {
+            QStringList ids;
+            for (int i = 0; i < tunnels.rows()->rowCount(); ++i)
+                ids << tunnels.rows()->index(i, 0).data(Qt::UserRole).toMap()["id"].toString();
+            return ids;
+        };
+        const auto folder = [&] { return tunnels.arranged()[1].toMap(); };
+        QCOMPARE(ids(), (QStringList{"z", "folder/Work", "y", "x"}));
+        QCOMPARE(tunnels.list().size(), 3);
+        tunnels.setClosedFolders({"Work"});
+        QCOMPARE(ids(), (QStringList{"z", "folder/Work"}));
+        // A closed one still tells how those inside are doing.
+        QVERIFY(!folder()["on"].toBool() && !folder()["trouble"].toBool());
+        units.set("x", "running");
+        QVERIFY(folder()["on"].toBool());
+        units.set("x", "failed");
+        QVERIFY(!folder()["on"].toBool() && folder()["trouble"].toBool());
+        // Searching looks inside, by the folder's name too.
+        backend.setFilter("work");
+        QCOMPARE(ids(), (QStringList{"folder/Work", "y", "x"}));
+        backend.setFilter("");
+        // They follow the host.
+        backend.moveHost("1", "");
+        QTRY_COMPARE(ids(), (QStringList{"y", "x", "z"}));
+    }
+
     void hostsAreAvailableOrNot() {
         QTemporaryDir dir;
         QTcpServer answers, closed;
@@ -1647,6 +1740,65 @@ private slots:
             QTRY_VERIFY(search->hasActiveFocus());
         }
 
+        // Hosts go into folders with the right button, and out of sight with them.
+        {
+            auto *menu = window->findChild<QObject *>("hostMenu"), *into = window->findChild<QObject *>("foldersMenu");
+            auto *naming = window->findChild<QObject *>("nameDialog"), *ofFolder = window->findChild<QObject *>("folderMenu");
+            QVERIFY(menu && into && naming && ofFolder);
+            auto host = [&](const char *name) { return item(window->contentItem(), name); };
+            auto rightClick = [&](QQuickItem *target) {
+                QTest::mouseClick(window, Qt::RightButton, {}, target->mapToScene({40, target->height() / 2}).toPoint());
+            };
+            const int size = item(window->contentItem(), "list")->property("count").toInt();
+            QCOMPARE(size, 2);
+            rightClick(host("host-1"));
+            QTRY_VERIFY(menu->property("opened").toBool());
+            QCOMPARE(workspace.tabs().size(), 0);
+            auto *newFolder = window->findChild<QObject *>("newFolder");
+            QVERIFY(newFolder);
+            QVERIFY(QMetaObject::invokeMethod(newFolder, "triggered"));
+            QVERIFY(QMetaObject::invokeMethod(menu, "close"));
+            QTRY_VERIFY(naming->property("opened").toBool());
+            type("Work");
+            QTest::keyClick(window, Qt::Key_Return);
+            QTRY_VERIFY(host("folder-Work") && gone(naming) && gone(menu));
+            QCOMPARE(backend.host("1")["folder"].toString(), QString("Work"));
+            // Hosts outside come first, those inside stand in.
+            QVERIFY(host("host-2")->mapToScene({}).y() < host("folder-Work")->mapToScene({}).y());
+            QVERIFY(host("host-1")->mapToScene({}).y() > host("folder-Work")->mapToScene({}).y());
+            QVERIFY(host("host-1")->mapToScene({}).x() > host("host-2")->mapToScene({}).x());
+            // The menu offers it to others.
+            QTRY_VERIFY(window->findChild<QObject *>("into-Work"));
+
+            click(host("folder-Work"));
+            QTRY_VERIFY(!host("host-1"));
+            QCOMPARE(Preferences(dir.path() + "/molo.conf").closedFolders(), QStringList{"Work"});
+            // Searching looks inside, and Enter goes for a host, not the folder.
+            search->forceActiveFocus();
+            type("alp");
+            QTRY_VERIFY(host("host-1"));
+            QCOMPARE(window->property("selected").value<QVariant>().isNull(), false);
+            QTest::keyClick(window, Qt::Key_Escape);
+            QTRY_VERIFY(!host("host-1"));
+            // From the keyboard too.
+            QTest::keyClick(window, Qt::Key_Down);
+            QTest::keyClick(window, Qt::Key_Down);
+            QTest::keyClick(window, Qt::Key_Return);
+            QTRY_VERIFY(host("host-1"));
+            QCOMPARE(workspace.tabs().size(), 0);
+
+            // Removing it leaves the host.
+            rightClick(host("folder-Work"));
+            QTRY_VERIFY(ofFolder->property("opened").toBool());
+            click(item(window->contentItem(), "removeFolder"));
+            QTRY_VERIFY(confirm->property("opened").toBool());
+            QTest::keyClick(window, Qt::Key_Return);
+            QTRY_VERIFY(gone(confirm) && !host("folder-Work") && host("host-1"));
+            QVERIFY(backend.folders().isEmpty());
+            search->forceActiveFocus();
+            QVERIFY(QMetaObject::invokeMethod(window, "unmark"));
+        }
+
         // Nothing is marked until the arrows are used, and Enter alone does nothing.
         auto *hostList = item(window->contentItem(), "list");
         QCOMPARE(hostList->property("current").toInt(), -1);
@@ -1825,6 +1977,22 @@ private slots:
         QCOMPARE(units.log.last(), QString("start u"));
         QTRY_VERIFY(gone(confirm));
         search->setProperty("text", "");
+        // They are in the folder of their host, which closes on its own here.
+        backend.moveHost("1", "Work");
+        QTRY_VERIFY(item(window->contentItem(), "tunnelFolder-Work"));
+        QTRY_VERIFY(item(window->contentItem(), "tunnel-t"));
+        QTest::qWait(100);
+        click(item(window->contentItem(), "tunnelFolder-Work"));
+        QTRY_VERIFY(!item(window->contentItem(), "tunnel-t"));
+        QVERIFY(item(window->contentItem(), "host-1"));
+        search->forceActiveFocus();
+        QTest::keyClick(window, Qt::Key_Down);
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(item(window->contentItem(), "tunnel-t"));
+        QCOMPARE(units.log.last(), QString("start u"));
+        backend.moveHost("1", "");
+        QTRY_VERIFY(!item(window->contentItem(), "tunnelFolder-Work"));
+        QVERIFY(QMetaObject::invokeMethod(window, "unmark"));
 
         // The widget asks for a host that is open: no second one.
         emit remote.requested("2");

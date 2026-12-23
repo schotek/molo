@@ -38,12 +38,19 @@ bool Store::load(const QString &directory, Store *store, QString *error) {
     return true;
 }
 
+QString Store::folderName(const QString &typed) {
+    QString name = typed.simplified();
+    name.removeIf([](QChar c) { return c.category() == QChar::Other_Control || c.category() == QChar::Other_Format; });
+    return name.left(100).trimmed();
+}
+
 Store Store::fromJson(const QJsonObject &json) {
     Store store;
     for (const QJsonValue &value : json["hosts"].toArray()) {
         const QJsonObject o = value.toObject();
         store.hosts << Host{o["id"].toString(), o["label"].toString(), o["address"].toString(), o["port"].toInt(22),
-                             o["username"].toString(), o["identity"].toString(), o["ai"].toBool()};
+                             o["username"].toString(), o["identity"].toString(), o["ai"].toBool(),
+                             folderName(o["folder"].toString())};
     }
     for (const QJsonValue &value : json["tunnels"].toArray()) {
         const QJsonObject o = value.toObject();
@@ -59,7 +66,8 @@ QJsonObject Store::toJson() const {
     QJsonArray hostArray;
     for (const Host &h : hosts)
         hostArray << QJsonObject{{"id", h.id}, {"label", h.label}, {"address", h.address}, {"port", h.port},
-                                 {"username", h.username}, {"identity", h.identity}, {"ai", h.ai}};
+                                 {"username", h.username}, {"identity", h.identity}, {"ai", h.ai},
+                                 {"folder", h.folder}};
     QJsonArray tunnelArray;
     for (const Tunnel &t : tunnels)
         tunnelArray << QJsonObject{{"id", t.id}, {"label", t.label}, {"host", t.host}, {"remote", t.remote},

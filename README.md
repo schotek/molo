@@ -61,6 +61,14 @@ Add one with `+`, and change or delete one with `⋯` on its row. Hosts from an
 import may share a password; a new password is for the edited host alone unless
 the dialog is told to change it for the others too.
 
+Hosts can be sorted into folders: with the right mouse button on a host, or in its dialog. A click
+on a folder hides its hosts or shows them again, and `⋯` on it renames or removes it. A folder is
+there as long as a host is in it, and removing one leaves its hosts in the list. Searching looks
+into closed folders too, and finds hosts by the name of their folder.
+
+Tunnels are in the folder of the host they go through. Theirs close on their own; a dot on a
+closed one says that a tunnel in it is on, and a red one that it has failed.
+
 While a host is connecting, its place in the window says how far it is. That
 makes way as soon as ssh asks or reports something.
 

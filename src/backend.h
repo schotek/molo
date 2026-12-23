@@ -20,6 +20,8 @@ class Backend : public QObject {
     Q_PROPERTY(QString filter READ filter WRITE setFilter NOTIFY hostsChanged)
     // Why the hosts can't be read; empty when they can.
     Q_PROPERTY(QString error READ error NOTIFY hostsChanged)
+    // The folders hosts are in, by name, whatever the filter.
+    Q_PROPERTY(QStringList folders READ folders NOTIFY hostsChanged)
     // Host id to name, for all of them whatever the filter.
     Q_PROPERTY(QVariantMap names READ names NOTIFY hostsChanged)
     // All hosts by name, as id and name, to pick one from.
@@ -41,6 +43,7 @@ public:
     QString filter() const { return m_filter; }
     void setFilter(const QString &filter);
     QString error() const { return m_error; }
+    QStringList folders() const { return m_folders; }
     QVariantMap names() const;
     QVariantList choices() const;
     bool busy() const { return m_worker != nullptr; }
@@ -58,6 +61,13 @@ public:
     // Removes the host with its tunnels, and its password unless another host
     // uses it. Answers with hostRemoved or failed.
     Q_INVOKABLE void removeHost(const QString &id);
+
+    // Sorts the host into a folder, new or not, or out of any when it is empty.
+    // Answers with failed when it can't.
+    Q_INVOKABLE void moveHost(const QString &id, const QString &folder);
+    // The same for all hosts in a folder, which renames it, joins it with
+    // another, or does away with it. The hosts stay either way.
+    Q_INVOKABLE void renameFolder(const QString &from, const QString &to);
 
     // Types the host's stored password where the terminal's cursor is, without
     // Enter. It goes straight there, not through the window or the clipboard.
@@ -100,6 +110,7 @@ signals:
 
 private:
     void reload();
+    void sortInto(const QString &folder, std::function<bool(const Host &)> which);
     // Runs the work, which returns what went wrong, off the GUI thread: the
     // keyring may stop to ask for its own password.
     void run(std::function<QString()> work, std::function<void()> done);
@@ -110,6 +121,7 @@ private:
     QThread *m_worker = nullptr;
     QThread *m_lookup = nullptr;
     Store m_store;
+    QStringList m_folders;
     QString m_filter;
     QString m_error;
     Backup m_opened;

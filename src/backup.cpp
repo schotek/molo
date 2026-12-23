@@ -296,6 +296,9 @@ bool Backup::mergeInto(const QString &directory, const Keyring &keyring, bool re
         // A file doesn't let AI in; that is ticked here.
         const Host *mine = there.host(host.id);
         host.ai = mine && mine->ai && mine->address == host.address;
+        // One from before there were folders doesn't take it out of its own.
+        if (host.folder.isEmpty() && mine)
+            host.folder = mine->folder;
         const QString given = host.identity;
         if (!passwords.contains(given)) {
             // Never the name of a password without the password: the host would

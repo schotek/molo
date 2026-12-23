@@ -38,10 +38,63 @@ ApplicationWindow {
     property bool listsTunnels: false
     // Nothing is, until the arrows go for a row; what is typed picks its first
     // match, without marking it.
-    readonly property var selectedTunnel: listsTunnels ? pick(tunnels.list, tunnelList.current) : null
+    readonly property var selectedTunnel: !listsTunnels || selectedFolder ? null : tunnelList.current >= 0 ? tunnels.arranged[tunnelList.current] || null
+                                        : search.text !== "" ? tunnels.arranged.find(row => !row.isFolder) || null : null
     readonly property bool inFiles: { const tab = workspace.tabs[workspace.currentTab]; return tab !== undefined && tab.files }
-    readonly property var selected: !listsTunnels ? pick(backend.hosts, list.current) : null
-    function pick(rows, index) { return rows[index >= 0 ? index : search.text !== "" ? 0 : -1] || null }
+    // Hosts outside folders, then each folder with its own. Searching looks into
+    // closed ones too.
+    readonly property var hostRows: {
+        const hosts = backend.hosts, rows = hosts.filter(host => host.folder === "")
+        for (const name of backend.folders) {
+            const inside = hosts.filter(host => host.folder === name)
+            if (inside.length === 0)
+                continue
+            const closed = backend.filter === "" && preferences.closedFolders.includes(name)
+            rows.push({ id: "", isFolder: true, name: name, folder: name, closed: closed, hosts: inside.map(host => host.id) })
+            if (!closed)
+                rows.push(...inside)
+        }
+        return rows
+    }
+    readonly property var selectedFolder: { const row = listsTunnels ? tunnels.arranged[tunnelList.current] : hostRows[list.current]; return row && row.isFolder ? row : null }
+    readonly property var selected: listsTunnels || selectedFolder ? null : list.current >= 0 ? hostRows[list.current] || null
+                                  : search.text !== "" ? hostRows.find(row => !row.isFolder) || null : null
+    function toggleFolder(folder) {
+        // While searching all of them are open.
+        if (backend.filter !== "")
+            return
+        if (listsTunnels) {
+            preferences.closeTunnelFolder(folder.name, !folder.closed)
+            return
+        }
+        // The list is made anew, and would start from the top.
+        const before = list.contentY
+        preferences.closeFolder(folder.name, !folder.closed)
+        list.forceLayout()
+        list.contentY = Math.max(list.originY, Math.min(before, list.originY + list.contentHeight - list.height))
+    }
+    function renameFolder(folder) {
+        askName(qsTr("Rename folder"), folder, qsTr("Rename"), name => {
+            const rename = () => {
+                if (preferences.closedFolders.includes(folder)) {
+                    preferences.closeFolder(folder, false)
+                    preferences.closeFolder(name, true)
+                }
+                if (preferences.closedTunnelFolders.includes(folder)) {
+                    preferences.closeTunnelFolder(folder, false)
+                    preferences.closeTunnelFolder(name, true)
+                }
+                backend.renameFolder(folder, name)
+            }
+            const other = backend.folders.find(known => known !== folder && known.toLowerCase() === name.toLowerCase())
+            if (name === folder)
+                return
+            if (other)
+                ask(qsTr("There already is a folder %1. Put the hosts of both together?").arg(other), qsTr("Put together"), rename)
+            else
+                rename()
+        })
+    }
     function unmark() { list.current = -1; tunnelList.current = -1 }
 
     function size(bytes) {
@@ -158,6 +211,7 @@ ApplicationWindow {
         }
     }
 
+    Binding { target: tunnels; property: "closedFolders"; value: preferences.closedTunnelFolders }
     Binding { target: availability; property: "active"; value: preferences.showAvailability && win.active }
     Connections {
         target: preferences
@@ -171,7 +225,7 @@ ApplicationWindow {
     Connections {
         target: backend
         function onHostSaved(id) {
-            const index = backend.hosts.findIndex(host => host.id === id)
+            const index = win.hostRows.findIndex(row => row.id === id)
             if (index >= 0)
                 list.positionViewAtIndex(index, ListView.Contain)
         }
@@ -191,7 +245,7 @@ ApplicationWindow {
             const saved = tunnels.all().find(tunnel => tunnel.id === id)
             if (saved && saved.on)
                 tunnels.restart(id)
-            const index = tunnels.list.findIndex(tunnel => tunnel.id === id)
+            const index = tunnels.arranged.findIndex(row => row.id === id)
             if (index >= 0)
                 tunnelList.positionViewAtIndex(index, ListView.Contain)
         }
@@ -329,10 +383,14 @@ ApplicationWindow {
                         Keys.onEnterPressed: event => connect(event)
                         function connect(event) {
                             if (win.listsTunnels) {
-                                if (win.selectedTunnel)
+                                if (win.selectedFolder)
+                                    win.toggleFolder(win.selectedFolder)
+                                else if (win.selectedTunnel)
                                     win.toggleTunnel(win.selectedTunnel)
                                 return
                             }
+                            if (win.selectedFolder)
+                                win.toggleFolder(win.selectedFolder)
                             if (!win.selected)
                                 return
                             if (event.modifiers & Qt.ShiftModifier)
@@ -392,7 +450,7 @@ ApplicationWindow {
                     // Brings the host of the tab in front into view.
                     readonly property string openHost: workspace.focusedHost
                     onOpenHostChanged: {
-                        const index = backend.hosts.findIndex(host => host.id === openHost)
+                        const index = openHost === "" ? -1 : win.hostRows.findIndex(row => row.id === openHost)
                         if (index >= 0)
                             positionViewAtIndex(index, ListView.Contain)
                     }
@@ -411,171 +469,209 @@ ApplicationWindow {
                     Layout.bottomMargin: 12
                     clip: true
                     spacing: 2
-                    model: backend.hosts
+                    model: win.hostRows
                     highlightMoveDuration: 0
                     ScrollBar.vertical: ScrollBar {}
 
-                    delegate: Rectangle {
-                        id: row
+                    delegate: Item {
+                        id: place
                         required property int index
                         required property var modelData
-                        readonly property bool live: workspace.liveHosts[modelData.id] !== undefined
-                        // The one in front, in the tab that shows.
-                        readonly property bool open: workspace.focusedHost === modelData.id
-
-                        objectName: "host-" + modelData.id
+                        readonly property bool isFolder: modelData.isFolder === true
+                        // Those in a folder stand in a little.
+                        readonly property int inset: !isFolder && modelData.folder !== "" ? 14 : 0
                         width: ListView.view.width
-                        height: 52
-                        radius: Math.min(4, theme.radius)
-                        color: index === list.current ? Qt.alpha(theme.accent, 0.22)
-                             : open || hover.hovered ? Qt.alpha(theme.accent, 0.1) : "transparent"
+                        height: isFolder ? 36 : 52
+                        // The list keeps its rows at the edge, so it is what
+                        // is in one that moves.
+                        Loader {
+                            x: win.rightToLeft ? 0 : place.inset
+                            width: parent.width - place.inset
+                            height: parent.height
+                            sourceComponent: place.isFolder ? folderRow : hostRow
+                        }
 
-                        HoverHandler { id: hover }
-                        TapHandler {
-                            onTapped: {
-                                win.show(row.modelData)
+                        Component {
+                            id: folderRow
+                            FolderRow {
+                                name: place.modelData.name
+                                count: place.modelData.hosts.length
+                                closed: place.modelData.closed
+                                marked: place.index === list.current
+                                open: closed && place.modelData.hosts.includes(workspace.focusedHost)
+                                live: place.modelData.hosts.some(id => workspace.liveHosts[id] !== undefined)
+                                rightToLeft: win.rightToLeft
+                                onToggled: win.toggleFolder(place.modelData)
+                                onMenuRequested: { folderMenu.folder = name; folderMenu.popup() }
                             }
                         }
+                        Component {
+                            id: hostRow
+                            Rectangle {
+                                id: row
+                                readonly property int index: place.index
+                                readonly property var modelData: place.modelData
+                                readonly property bool live: workspace.liveHosts[modelData.id] !== undefined
+                                // The one in front, in the tab that shows.
+                                readonly property bool open: workspace.focusedHost === modelData.id
 
-                        // Whether it answers: green, red, and hollow when that
-                        // isn't known. Not the theme's colors, which in some
-                        // themes are neither.
-                        Rectangle {
-                            id: answers
-                            objectName: "available-" + row.modelData.id
-                            readonly property string answer: availability.states[row.modelData.id] || ""
-                            anchors.left: parent.left
-                            anchors.leftMargin: 10
-                            anchors.verticalCenter: parent.verticalCenter
-                            visible: preferences.showAvailability
-                            width: 8
-                            height: 8
-                            radius: 4
-                            color: answer === "up" ? (theme.light ? "#1a7f37" : "#3fb950")
-                                 : answer === "down" ? (theme.light ? "#cf222e" : "#f85149") : "transparent"
-                            border.width: answer === "up" || answer === "down" ? 0 : 1
-                            border.color: win.muted
-                            HoverHandler { id: answersHover; margin: 8 }
-                            ToolTip.visible: answersHover.hovered
-                            ToolTip.delay: 400
-                            ToolTip.text: answer === "up" ? qsTr("Available") : answer === "down" ? qsTr("Doesn't answer")
-                                        : answer === "unknown" ? qsTr("Can't be told: the way there leads through another server") : qsTr("Finding out…")
-                        }
+                                objectName: "host-" + modelData.id
+                                radius: Math.min(4, theme.radius)
+                                color: index === list.current ? Qt.alpha(theme.accent, 0.22)
+                                     : open || hover.hovered ? Qt.alpha(theme.accent, 0.1) : "transparent"
 
-                        ColumnLayout {
-                            anchors.left: answers.visible ? answers.right : parent.left
-                            anchors.right: filesButton.opacity > 0 ? filesButton.left : editButton.left
-                            anchors.leftMargin: 12
-                            anchors.rightMargin: 8
-                            anchors.verticalCenter: parent.verticalCenter
-                            spacing: 1
-
-                            Row {
-                                id: title
-                                Layout.fillWidth: true
-                                spacing: 8
-                                Label {
-                                    // As wide as the name, so the badge is right behind it.
-                                    width: Math.min(Math.ceil(implicitWidth), title.width - (badge.visible ? badge.width + title.spacing : 0))
-                                    text: row.modelData.name
-                                    textFormat: Text.PlainText
-                                    elide: Text.ElideRight
+                                HoverHandler { id: hover }
+                                TapHandler {
+                                    onTapped: {
+                                        win.show(row.modelData)
+                                    }
                                 }
-                                // AI may use this one.
+                                TapHandler {
+                                    acceptedButtons: Qt.RightButton
+                                    onTapped: hostMenu.show(row.modelData)
+                                }
+
+                                // Whether it answers: green, red, and hollow when that
+                                // isn't known. Not the theme's colors, which in some
+                                // themes are neither.
                                 Rectangle {
-                                    id: badge
-                                    objectName: "ai-" + row.modelData.id
+                                    id: answers
+                                    objectName: "available-" + row.modelData.id
+                                    readonly property string answer: availability.states[row.modelData.id] || ""
+                                    anchors.left: parent.left
+                                    anchors.leftMargin: 10
                                     anchors.verticalCenter: parent.verticalCenter
-                                    visible: row.modelData.ai
-                                    width: Math.ceil(aiText.implicitWidth) + 8
-                                    height: 15
-                                    radius: Math.min(4, theme.radius)
-                                    color: "transparent"
-                                    border.color: theme.accent
+                                    visible: preferences.showAvailability
+                                    width: 8
+                                    height: 8
+                                    radius: 4
+                                    color: answer === "up" ? (theme.light ? "#1a7f37" : "#3fb950")
+                                         : answer === "down" ? (theme.light ? "#cf222e" : "#f85149") : "transparent"
+                                    border.width: answer === "up" || answer === "down" ? 0 : 1
+                                    border.color: win.muted
+                                    HoverHandler { id: answersHover; margin: 8 }
+                                    ToolTip.visible: answersHover.hovered
+                                    ToolTip.delay: 400
+                                    ToolTip.text: answer === "up" ? qsTr("Available") : answer === "down" ? qsTr("Doesn't answer")
+                                                : answer === "unknown" ? qsTr("Can't be told: the way there leads through another server") : qsTr("Finding out…")
+                                }
+
+                                ColumnLayout {
+                                    anchors.left: answers.visible ? answers.right : parent.left
+                                    anchors.right: filesButton.opacity > 0 ? filesButton.left : editButton.left
+                                    anchors.leftMargin: 12
+                                    anchors.rightMargin: 8
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    spacing: 1
+
+                                    Row {
+                                        id: title
+                                        Layout.fillWidth: true
+                                        spacing: 8
+                                        Label {
+                                            // As wide as the name, so the badge is right behind it.
+                                            width: Math.min(Math.ceil(implicitWidth), title.width - (badge.visible ? badge.width + title.spacing : 0))
+                                            text: row.modelData.name
+                                            textFormat: Text.PlainText
+                                            elide: Text.ElideRight
+                                        }
+                                        // AI may use this one.
+                                        Rectangle {
+                                            id: badge
+                                            objectName: "ai-" + row.modelData.id
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            visible: row.modelData.ai
+                                            width: Math.ceil(aiText.implicitWidth) + 8
+                                            height: 15
+                                            radius: Math.min(4, theme.radius)
+                                            color: "transparent"
+                                            border.color: theme.accent
+                                            Label {
+                                                id: aiText
+                                                anchors.centerIn: parent
+                                                text: qsTr("AI")
+                                                font.pixelSize: 10
+                                                font.bold: true
+                                            }
+                                            HoverHandler { id: aiHover }
+                                            ToolTip.visible: aiHover.hovered
+                                            ToolTip.delay: 600
+                                            ToolTip.text: qsTr("AI is allowed to use it")
+                                        }
+                                    }
                                     Label {
-                                        id: aiText
-                                        anchors.centerIn: parent
-                                        text: qsTr("AI")
-                                        font.pixelSize: 10
-                                        font.bold: true
+                                        Layout.fillWidth: true
+                                        text: row.modelData.detail
+                                        textFormat: Text.PlainText
+                                        font.pixelSize: 12
+                                        color: win.muted
+                                        elide: Text.ElideRight
                                     }
-                                    HoverHandler { id: aiHover }
-                                    ToolTip.visible: aiHover.hovered
+                                }
+
+                                ToolButton {
+                                    id: filesButton
+                                    objectName: "files-" + row.modelData.id
+                                    anchors.right: editButton.left
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: 32
+                                    height: 36
+                                    opacity: editButton.opacity
+                                    focusPolicy: Qt.NoFocus
+                                    Accessible.name: qsTr("Files")
+                                    ToolTip.visible: hovered
                                     ToolTip.delay: 600
-                                    ToolTip.text: qsTr("AI is allowed to use it")
-                                }
-                            }
-                            Label {
-                                Layout.fillWidth: true
-                                text: row.modelData.detail
-                                textFormat: Text.PlainText
-                                font.pixelSize: 12
-                                color: win.muted
-                                elide: Text.ElideRight
-                            }
-                        }
-
-                        ToolButton {
-                            id: filesButton
-                            objectName: "files-" + row.modelData.id
-                            anchors.right: editButton.left
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: 32
-                            height: 36
-                            opacity: editButton.opacity
-                            focusPolicy: Qt.NoFocus
-                            Accessible.name: qsTr("Files")
-                            ToolTip.visible: hovered
-                            ToolTip.delay: 600
-                            ToolTip.text: qsTr("Files")
-                            contentItem: Item {
-                                // The outline of a folder.
-                                Shape {
-                                    anchors.centerIn: parent
-                                    width: 17
-                                    height: 14
-                                    preferredRendererType: Shape.CurveRenderer
-                                    ShapePath {
-                                        strokeColor: Qt.alpha(theme.foreground, 0.8)
-                                        strokeWidth: 1.2
-                                        fillColor: "transparent"
-                                        joinStyle: ShapePath.RoundJoin
-                                        PathSvg { path: "M1 2 L1 13 L16 13 L16 3.5 L8 3.5 L6.5 1.5 L1.5 1.5 Z" }
+                                    ToolTip.text: qsTr("Files")
+                                    contentItem: Item {
+                                        // The outline of a folder.
+                                        Shape {
+                                            anchors.centerIn: parent
+                                            width: 17
+                                            height: 14
+                                            preferredRendererType: Shape.CurveRenderer
+                                            ShapePath {
+                                                strokeColor: Qt.alpha(theme.foreground, 0.8)
+                                                strokeWidth: 1.2
+                                                fillColor: "transparent"
+                                                joinStyle: ShapePath.RoundJoin
+                                                PathSvg { path: "M1 2 L1 13 L16 13 L16 3.5 L8 3.5 L6.5 1.5 L1.5 1.5 Z" }
+                                            }
+                                        }
+                                    }
+                                    onClicked: {
+                                        workspace.showFiles(row.modelData.id, row.modelData.name)
+                                        win.focusPane()
                                     }
                                 }
-                            }
-                            onClicked: {
-                                workspace.showFiles(row.modelData.id, row.modelData.name)
-                                win.focusPane()
-                            }
-                        }
-                        ToolButton {
-                            id: editButton
-                            objectName: "edit-" + row.modelData.id
-                            anchors.right: dot.left
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: 32
-                            height: 36
-                            text: "⋯"
-                            opacity: row.open || hover.hovered || row.index === list.current ? 1 : 0
-                            focusPolicy: Qt.NoFocus
-                            Accessible.name: qsTr("Edit host")
-                            onClicked: {
-                                hostDialog.edit(row.modelData.id)
-                            }
-                        }
+                                ToolButton {
+                                    id: editButton
+                                    objectName: "edit-" + row.modelData.id
+                                    anchors.right: dot.left
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: 32
+                                    height: 36
+                                    text: "⋯"
+                                    opacity: row.open || hover.hovered || row.index === list.current ? 1 : 0
+                                    focusPolicy: Qt.NoFocus
+                                    Accessible.name: qsTr("Edit host")
+                                    onClicked: {
+                                        hostDialog.edit(row.modelData.id)
+                                    }
+                                }
 
-                        Rectangle {
-                            id: dot
-                            anchors.right: parent.right
-                            // The buttons go all the way right without it.
-                            anchors.rightMargin: row.live ? 12 : 4
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: row.live ? 8 : 0
-                            height: 8
-                            radius: 4
-                            color: theme.accent
-                            visible: row.live
+                                Rectangle {
+                                    id: dot
+                                    anchors.right: parent.right
+                                    // The buttons go all the way right without it.
+                                    anchors.rightMargin: row.live ? 12 : 4
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: row.live ? 8 : 0
+                                    height: 8
+                                    radius: 4
+                                    color: theme.accent
+                                    visible: row.live
+                                }
+                            }
                         }
                     }
 
@@ -617,111 +713,145 @@ ApplicationWindow {
                     model: tunnels.rows
                     ScrollBar.vertical: ScrollBar {}
 
-                    delegate: Rectangle {
-                        id: tunnelRow
+                    delegate: Item {
+                        id: spot
                         required property int index
                         required property var entry
-                        readonly property bool on: entry.on
-                        readonly property bool settling: entry.state === "starting" || entry.state === "retrying"
-
-                        objectName: "tunnel-" + entry.id
+                        readonly property bool isFolder: entry.isFolder === true
+                        // As in the list of hosts.
+                        readonly property int inset: !isFolder && entry.folder !== "" ? 14 : 0
                         width: ListView.view.width
-                        height: tunnelText.implicitHeight + 16
-                        radius: Math.min(4, theme.radius)
-                        color: index === tunnelList.current ? Qt.alpha(theme.accent, 0.22)
-                             : tunnelHover.hovered ? Qt.alpha(theme.accent, 0.1) : "transparent"
-
-                        HoverHandler { id: tunnelHover }
-                        TapHandler {
-                            onTapped: {
-                                win.toggleTunnel(tunnelRow.entry)
-                            }
+                        height: content.height
+                        Loader {
+                            id: content
+                            x: win.rightToLeft ? 0 : spot.inset
+                            width: parent.width - spot.inset
+                            sourceComponent: spot.isFolder ? tunnelFolder : tunnelItself
                         }
 
-                        ColumnLayout {
-                            id: tunnelText
-                            anchors.left: parent.left
-                            anchors.right: editTunnel.left
-                            anchors.leftMargin: 12
-                            anchors.rightMargin: 8
-                            anchors.verticalCenter: parent.verticalCenter
-                            spacing: 1
-
-                            Label {
-                                Layout.fillWidth: true
-                                text: tunnelRow.entry.name
-                                textFormat: Text.PlainText
-                                elide: Text.ElideRight
-                            }
-                            Label {
-                                Layout.fillWidth: true
-                                text: tunnelRow.entry.from + " → " + tunnelRow.entry.to
-                                textFormat: Text.PlainText
-                                font.pixelSize: 12
-                                color: win.muted
-                                elide: Text.ElideRight
-                            }
-                            Label {
-                                Layout.fillWidth: true
-                                text: tunnelRow.entry.state === "starting" ? qsTr("Connecting…")
-                                    : tunnelRow.entry.state === "retrying" ? qsTr("Lost, connecting again…")
-                                    : tunnelRow.entry.unverified ? qsTr("Direction not confirmed, via %1").arg(tunnelRow.entry.via)
-                                    : qsTr("via %1").arg(tunnelRow.entry.via)
-                                textFormat: Text.PlainText
-                                font.pixelSize: 12
-                                color: win.muted
-                                elide: Text.ElideRight
-                            }
-                            Label {
-                                Layout.fillWidth: true
-                                visible: tunnelRow.entry.state === "failed" || (tunnelRow.entry.state === "retrying" && tunnelRow.entry.error !== "")
-                                text: tunnelRow.entry.error || qsTr("The connection failed")
-                                textFormat: Text.PlainText
-                                font.pixelSize: 12
-                                color: theme.colors.red || theme.accent
-                                wrapMode: Text.Wrap
-                                maximumLineCount: 4
-                                elide: Text.ElideRight
+                        Component {
+                            id: tunnelFolder
+                            FolderRow {
+                                objectName: "tunnelFolder-" + name
+                                name: spot.entry.name
+                                count: spot.entry.tunnels.length
+                                closed: spot.entry.closed
+                                marked: spot.index === tunnelList.current
+                                live: spot.entry.on
+                                trouble: spot.entry.trouble
+                                rightToLeft: win.rightToLeft
+                                onToggled: win.toggleFolder(spot.entry)
+                                onMenuRequested: { folderMenu.folder = name; folderMenu.popup() }
                             }
                         }
-
-                        ToolButton {
-                            id: editTunnel
-                            objectName: "editTunnel-" + tunnelRow.entry.id
-                            anchors.right: lamp.left
-                            anchors.rightMargin: 4
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: 36
-                            height: 36
-                            text: "⋯"
-                            opacity: tunnelHover.hovered || tunnelRow.index === tunnelList.current ? 1 : 0
-                            focusPolicy: Qt.NoFocus
-                            Accessible.name: qsTr("Edit tunnel")
-                            onClicked: {
-                                tunnelDialog.edit(tunnelRow.entry.id)
-                            }
-                        }
-
-                        // On, off, and in between.
-                        Rectangle {
-                            id: lamp
-                            objectName: "lamp"
-                            anchors.right: parent.right
-                            anchors.rightMargin: 12
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: 34
-                            height: 18
-                            radius: theme.radius > 0 ? 9 : 0
-                            color: tunnelRow.on ? theme.accent : "transparent"
-                            border.color: tunnelRow.on ? theme.accent : win.muted
-                            opacity: tunnelRow.settling ? 0.5 : 1
+                        Component {
+                            id: tunnelItself
                             Rectangle {
-                                x: tunnelRow.on ? parent.width - width - 3 : 3
-                                anchors.verticalCenter: parent.verticalCenter
-                                width: 12
-                                height: 12
-                                radius: theme.radius > 0 ? 6 : 0
-                                color: tunnelRow.on ? theme.accentForeground : win.muted
+                                id: tunnelRow
+                                readonly property int index: spot.index
+                                readonly property var entry: spot.entry
+                                readonly property bool on: entry.on
+                                readonly property bool settling: entry.state === "starting" || entry.state === "retrying"
+
+                                objectName: "tunnel-" + entry.id
+                                implicitHeight: tunnelText.implicitHeight + 16
+                                radius: Math.min(4, theme.radius)
+                                color: index === tunnelList.current ? Qt.alpha(theme.accent, 0.22)
+                                     : tunnelHover.hovered ? Qt.alpha(theme.accent, 0.1) : "transparent"
+
+                                HoverHandler { id: tunnelHover }
+                                TapHandler {
+                                    onTapped: {
+                                        win.toggleTunnel(tunnelRow.entry)
+                                    }
+                                }
+
+                                ColumnLayout {
+                                    id: tunnelText
+                                    anchors.left: parent.left
+                                    anchors.right: editTunnel.left
+                                    anchors.leftMargin: 12
+                                    anchors.rightMargin: 8
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    spacing: 1
+
+                                    Label {
+                                        Layout.fillWidth: true
+                                        text: tunnelRow.entry.name
+                                        textFormat: Text.PlainText
+                                        elide: Text.ElideRight
+                                    }
+                                    Label {
+                                        Layout.fillWidth: true
+                                        text: tunnelRow.entry.from + " → " + tunnelRow.entry.to
+                                        textFormat: Text.PlainText
+                                        font.pixelSize: 12
+                                        color: win.muted
+                                        elide: Text.ElideRight
+                                    }
+                                    Label {
+                                        Layout.fillWidth: true
+                                        text: tunnelRow.entry.state === "starting" ? qsTr("Connecting…")
+                                            : tunnelRow.entry.state === "retrying" ? qsTr("Lost, connecting again…")
+                                            : tunnelRow.entry.unverified ? qsTr("Direction not confirmed, via %1").arg(tunnelRow.entry.via)
+                                            : qsTr("via %1").arg(tunnelRow.entry.via)
+                                        textFormat: Text.PlainText
+                                        font.pixelSize: 12
+                                        color: win.muted
+                                        elide: Text.ElideRight
+                                    }
+                                    Label {
+                                        Layout.fillWidth: true
+                                        visible: tunnelRow.entry.state === "failed" || (tunnelRow.entry.state === "retrying" && tunnelRow.entry.error !== "")
+                                        text: tunnelRow.entry.error || qsTr("The connection failed")
+                                        textFormat: Text.PlainText
+                                        font.pixelSize: 12
+                                        color: theme.colors.red || theme.accent
+                                        wrapMode: Text.Wrap
+                                        maximumLineCount: 4
+                                        elide: Text.ElideRight
+                                    }
+                                }
+
+                                ToolButton {
+                                    id: editTunnel
+                                    objectName: "editTunnel-" + tunnelRow.entry.id
+                                    anchors.right: lamp.left
+                                    anchors.rightMargin: 4
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: 36
+                                    height: 36
+                                    text: "⋯"
+                                    opacity: tunnelHover.hovered || tunnelRow.index === tunnelList.current ? 1 : 0
+                                    focusPolicy: Qt.NoFocus
+                                    Accessible.name: qsTr("Edit tunnel")
+                                    onClicked: {
+                                        tunnelDialog.edit(tunnelRow.entry.id)
+                                    }
+                                }
+
+                                // On, off, and in between.
+                                Rectangle {
+                                    id: lamp
+                                    objectName: "lamp"
+                                    anchors.right: parent.right
+                                    anchors.rightMargin: 12
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: 34
+                                    height: 18
+                                    radius: theme.radius > 0 ? 9 : 0
+                                    color: tunnelRow.on ? theme.accent : "transparent"
+                                    border.color: tunnelRow.on ? theme.accent : win.muted
+                                    opacity: tunnelRow.settling ? 0.5 : 1
+                                    Rectangle {
+                                        x: tunnelRow.on ? parent.width - width - 3 : 3
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: 12
+                                        height: 12
+                                        radius: theme.radius > 0 ? 6 : 0
+                                        color: tunnelRow.on ? theme.accentForeground : win.muted
+                                    }
+                                }
                             }
                         }
                     }
@@ -1021,6 +1151,41 @@ ApplicationWindow {
         objectName: "importDialog"
         rightToLeft: win.rightToLeft
         onClosed: win.focusPane()
+    }
+
+    HostMenu {
+        id: hostMenu
+        objectName: "hostMenu"
+        rightToLeft: win.rightToLeft
+        onConnectRequested: host => win.show(host)
+        onFilesRequested: host => {
+            workspace.showFiles(host.id, host.name)
+            win.focusPane()
+        }
+        onEditRequested: host => hostDialog.edit(host.id)
+        onNewFolderRequested: host => win.askName(qsTr("New folder"), "", qsTr("Create"), name => backend.moveHost(host.id, name))
+    }
+
+    Menu {
+        id: folderMenu
+        objectName: "folderMenu"
+        property string folder: ""
+        width: 240
+        background: Rectangle {
+            color: theme.background
+            border.color: Qt.alpha(theme.foreground, 0.3)
+            radius: theme.radius
+        }
+        MenuItem { objectName: "renameFolder"; text: qsTr("Rename…"); onTriggered: win.renameFolder(folderMenu.folder) }
+        MenuItem {
+            objectName: "removeFolder"
+            text: qsTr("Remove folder…")
+            onTriggered: {
+                const folder = folderMenu.folder
+                win.ask(qsTr("Remove the folder %1? Its hosts stay in the list, outside folders.").arg(folder), qsTr("Remove folder"),
+                        () => backend.renameFolder(folder, ""))
+            }
+        }
     }
 
     SettingsDialog {

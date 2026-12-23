@@ -8,7 +8,7 @@ Popup {
     id: dialog
 
     // The host as it was when the dialog opened; its id is empty for a new one.
-    property var host: ({ id: "", label: "", address: "", port: 22, username: "", hasPassword: false, sharedWith: 0, tunnels: 0, ai: false })
+    property var host: ({ id: "", label: "", address: "", port: 22, username: "", hasPassword: false, sharedWith: 0, tunnels: 0, ai: false, folder: "" })
     property string message: ""
     property bool rightToLeft: false
 
@@ -21,6 +21,7 @@ Popup {
         addressField.text = host.address
         portField.text = host.port
         userField.text = host.username
+        folderField.text = host.folder
         passwordField.text = ""
         everywhere.checked = false
         aiBox.checked = host.ai
@@ -29,7 +30,7 @@ Popup {
     function save() {
         message = ""
         backend.saveHost({ id: host.id, label: nameField.text, address: addressField.text,
-                           port: portField.text, username: userField.text, ai: aiBox.checked },
+                           port: portField.text, username: userField.text, ai: aiBox.checked, folder: folderField.text },
                          passwordField.text, everywhere.visible && everywhere.checked)
     }
 
@@ -110,6 +111,49 @@ Popup {
             Layout.fillWidth: true
             visible: dialog.host.sharedWith > 0 && passwordField.text !== ""
             text: qsTr("Change it for %Ln other hosts with the same login too", "", dialog.host.sharedWith)
+        }
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 4
+            TextField {
+                id: folderField
+                objectName: "folderField"
+                Layout.fillWidth: true
+                placeholderText: qsTr("Folder (may be empty)")
+                onAccepted: dialog.save()
+            }
+            // One that is there already, without typing it.
+            ToolButton {
+                id: pickFolder
+                objectName: "pickFolder"
+                Layout.preferredWidth: 40
+                Layout.preferredHeight: 40
+                visible: backend.folders.length > 0
+                text: "▾"
+                font.pixelSize: 20
+                Accessible.name: qsTr("Pick a folder")
+                onClicked: folderPicker.popup(pickFolder, 0, pickFolder.height)
+                Menu {
+                    id: folderPicker
+                    Material.roundedScale: theme.radius
+                    background: Rectangle {
+                        implicitWidth: 240
+                        color: theme.background
+                        border.color: Qt.alpha(theme.foreground, 0.3)
+                        radius: theme.radius
+                    }
+                    Instantiator {
+                        model: backend.folders
+                        delegate: MenuItem {
+                            required property string modelData
+                            text: modelData.replace(/&/g, "&&")
+                            onTriggered: folderField.text = modelData
+                        }
+                        onObjectAdded: (index, object) => folderPicker.insertItem(index, object)
+                        onObjectRemoved: (index, object) => folderPicker.removeItem(object)
+                    }
+                }
+            }
         }
         CheckBox {
             id: aiBox

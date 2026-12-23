@@ -14,7 +14,26 @@ Preferences::Preferences(const QString &file, QObject *parent)
       // The file may have been edited by hand.
       m_sideWidth(sane(m_file.value("sideWidth", usualSideWidth).toInt(), leastSideWidth, 2000)),
       m_fontSize(sane(m_file.value("fontSize", usualFontSize).toInt(), 6, 32)),
-      m_showAvailability(m_file.value("showAvailability", false).toBool()) {}
+      m_showAvailability(m_file.value("showAvailability", false).toBool()),
+      m_closedFolders(m_file.value("closedFolders").toStringList()),
+      m_closedTunnelFolders(m_file.value("closedTunnelFolders").toStringList()) {}
+
+void Preferences::closeFolder(const QString &folder, bool closed) { close(&m_closedFolders, "closedFolders", folder, closed); }
+
+void Preferences::closeTunnelFolder(const QString &folder, bool closed) {
+    close(&m_closedTunnelFolders, "closedTunnelFolders", folder, closed);
+}
+
+void Preferences::close(QStringList *folders, const char *key, const QString &folder, bool closed) {
+    if (closed == folders->contains(folder))
+        return;
+    if (closed)
+        *folders << folder;
+    else
+        folders->removeAll(folder);
+    m_file.setValue(key, *folders);
+    emit closedFoldersChanged();
+}
 
 void Preferences::setShowAvailability(bool show) {
     if (show == m_showAvailability)
