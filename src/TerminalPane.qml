@@ -7,6 +7,7 @@ Rectangle {
     id: pane
 
     required property string hostId
+    required property string hostName
     property alias running: session.alive
     readonly property bool hasKeyboard: terminal.activeFocus
 
@@ -35,10 +36,22 @@ Rectangle {
         session: QMLTermSession {
             id: session
             property bool alive: false
+            // How far the connection is. Over once there is something to see;
+            // titles after that are the server's, whatever they say.
+            property string phase: ""
+            property bool waiting: true
+            onTitleChanged: {
+                if (!waiting || !title.startsWith("molo:"))
+                    return
+                phase = title.slice(5)
+                if (phase === "ready" || phase === "says")
+                    waiting = false
+            }
             shellProgram: backend.program
-            shellProgramArgs: ["connect", pane.hostId]
+            shellProgramArgs: ["connect", pane.hostId, "--progress"]
             onFinished: {
                 alive = false
+                waiting = false
                 pane.ended()
             }
         }
@@ -67,5 +80,13 @@ Rectangle {
             height: Math.max(24, terminal.height * terminal.lines / total)
             y: (terminal.height - height) * terminal.scrollbarCurrentValue / Math.max(1, terminal.scrollbarMaximum)
         }
+    }
+
+    Connecting {
+        objectName: "connecting"
+        anchors.fill: parent
+        hostName: pane.hostName
+        phase: session.phase
+        active: session.waiting
     }
 }

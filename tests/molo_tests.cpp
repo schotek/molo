@@ -16,11 +16,13 @@
 #include <QtTest>
 
 #include "backend.h"
+#include "browse.h"
 #include "filebrowser.h"
 #include "localfolder.h"
 #include "sftp.h"
 #include "importer.h"
 #include "ssh.h"
+#include "sshtalk.h"
 #include "store.h"
 #include "terminalcolors.h"
 #include "theme.h"
@@ -696,12 +698,12 @@ private slots:
 
     void tunnelArgumentsKeepToThemselves() {
         const Host host{"1", "", "10.0.0.1", 22, "root", ""};
-        QStringList arguments = Ssh::tunnelArguments(Tunnel{"t", "", "1", false, "127.0.0.1", 9000, "::1", 5432, false}, host, "/data");
+        QStringList arguments = Ssh::tunnelArguments(Tunnel{"t", "", "1", false, "127.0.0.1", 9000, "::1", 5432, false}, host, "/data", "/a b/it's 100%/molo");
         QCOMPARE(arguments.mid(0, 3), QStringList({"-N", "-L", "127.0.0.1:9000:[::1]:5432"}));
         // ssh goes by the first of each: no shared connection, one password.
         QVERIFY(arguments.indexOf("ControlPath=none") < arguments.lastIndexOf(QRegularExpression("^ControlPath=.*%C.*")));
         QVERIFY(arguments.contains("ExitOnForwardFailure=yes"));
-        arguments = Ssh::tunnelArguments(Tunnel{"t", "", "1", true, "127.0.0.1", 9443, "localhost", 443, false}, host, "/data");
+        arguments = Ssh::tunnelArguments(Tunnel{"t", "", "1", true, "127.0.0.1", 9443, "localhost", 443, false}, host, "/data", "/molo");
         QCOMPARE(arguments.mid(1, 2), QStringList({"-R", "127.0.0.1:9443:localhost:443"}));
         QVERIFY(SystemdUnits::validId("a-1"));
         QVERIFY(!SystemdUnits::validId("a b") && !SystemdUnits::validId("../x") && !SystemdUnits::validId(""));
@@ -784,6 +786,20 @@ private slots:
         QVERIFY(!Ssh::isFinal(""));
     }
 
+    void aTunnelHasAnAddressForTheBrowser() {
+        Tunnel tunnel{"t", "", "1", false, "127.0.0.1", 9000, "10.0.0.5", 80, false};
+        QCOMPARE(Browse::url(tunnel, false), QString("http://localhost:9000"));
+        tunnel.bindAddress = "0.0.0.0";
+        QCOMPARE(Browse::url(tunnel, true), QString("https://localhost:9000"));
+        tunnel.bindAddress = "192.168.1.2";
+        QCOMPARE(Browse::url(tunnel, false), QString("http://192.168.1.2:9000"));
+        tunnel.bindAddress = "fd00::1";
+        QCOMPARE(Browse::url(tunnel, false), QString("http://[fd00::1]:9000"));
+        // A program path is safe from the shell and from ssh's own %.
+        const QStringList arguments = Ssh::tunnelArguments(tunnel, Host{"1", "", "10.0.0.1", 22, "root", ""}, "/data", "/a b/it's 100%/molo");
+        QVERIFY(arguments.contains("LocalCommand='/a b/it'\\''s 100%%/molo' tunnel opened 't'"));
+    }
+
     void tunnelsAreAddedChangedAndRemoved() {
         QTemporaryDir dir;
         Store store;
@@ -826,6 +842,12 @@ private slots:
         back["remote"] = false;
         backend.saveTunnel(back);
         QTRY_COMPARE(saved.size(), 2);
+        // The browser is on unless told otherwise, and stays as told.
+        QVERIFY(backend.tunnel("")["browser"].toBool() && backend.tunnel("u")["browser"].toBool());
+        back["browser"] = false;
+        backend.saveTunnel(back);
+        QTRY_COMPARE(saved.size(), 3);
+        QVERIFY(!backend.tunnel("u")["browser"].toBool());
         QVERIFY(!backend.tunnel("u")["unverified"].toBool() && !backend.tunnel("u")["remote"].toBool());
 
         // One that is on takes a change on by starting over.
@@ -839,6 +861,22 @@ private slots:
         backend.removeTunnel("u");
         QTRY_COMPARE(removed.size(), 1);
         QCOMPARE(backend.store().tunnels.size(), 1);
+    }
+
+    void sshTellsHowFarItIs() {
+        SshTalk talk;
+        QByteArray text;
+        QCOMPARE(talk.take("debug1: OpenSSH_10.6p2\r\ndebug1: Connecting to a [1.2.3.4] port 22.\r\ndebug1: Conn", &text), QStringList("connect"));
+        QCOMPARE(talk.take("ection established.\r\ndebug1: SSH2_MSG_SERVICE_ACCEPT received\r\ndebug1: Next authentication method: password\r\n", &text),
+                 QStringList({"verify", "login", "login:password"}));
+        QVERIFY(text.isEmpty() && !talk.holds());
+        // What it says without -v comes through as it was.
+        QCOMPARE(talk.take("Permission denied, please try again.\r\nAuthenticated to a ([1.2.3.4]:22) using \"password\".\r\ndebug1: Entering interactive session.\r\nwait", &text),
+                 QStringList("ready"));
+        QCOMPARE(text, QByteArray("Permission denied, please try again.\r\n"));
+        QVERIFY(talk.holds());
+        QCOMPARE(talk.flush(), QByteArray("wait"));
+        QVERIFY(!talk.holds());
     }
 
     void filesGoThereAndBack() {
@@ -963,7 +1001,7 @@ private slots:
         const QString program = dir.path() + "/molo";
         // Stands in for `molo connect <id>`: logs what is typed until "bye",
         // or until it is hung up.
-        QVERIFY(write(program, "#!/bin/bash\n[ \"$1\" = sftp ] && exec " + sftpServer.toUtf8() + "\nlog='" + log.toUtf8() + "'\ntrap 'echo \"hup $2\" >> \"$log\"; exit' HUP\necho \"$*\" >> \"$log\"\n"
+        QVERIFY(write(program, "#!/bin/bash\n[ \"$1\" = sftp ] && exec " + sftpServer.toUtf8() + "\nlog='" + log.toUtf8() + "'\ntrap 'echo \"hup $2\" >> \"$log\"; exit' HUP\necho \"$1 $2\" >> \"$log\"\nprintf '\\033]2;molo:login:password\\007'; sleep 0.6; printf '\\033]2;molo:ready\\007'\n"
                                "echo READY-$2\nwhile read -r line; do echo \"$2 typed $line\" >> \"$log\"; [ \"$line\" = bye ] && exit; done\n"));
         QVERIFY(QFile::setPermissions(program, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
         auto logged = [&] { QFile f(log); return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()) : QString(); };
@@ -1027,6 +1065,15 @@ private slots:
         };
         auto gone = [&](QObject *popup) { return !popup->property("visible").toBool(); };
 
+        // Nothing is marked until the arrows are used, and Enter alone does nothing.
+        auto *hostList = item(window->contentItem(), "list");
+        QCOMPARE(hostList->property("current").toInt(), -1);
+        QTest::keyClick(window, Qt::Key_Return);
+        QCOMPARE(workspace.tabs().size(), 0);
+        QTest::keyClick(window, Qt::Key_Down);
+        QCOMPARE(hostList->property("current").toInt(), 0);
+        QTest::keyClick(window, Qt::Key_Down);
+        QCOMPARE(hostList->property("current").toInt(), 1);
         // Typing searches, Enter connects.
         type("bet");
         QCOMPARE(backend.hosts().size(), 1);
@@ -1036,6 +1083,11 @@ private slots:
         const int beta = workspace.focusedPane();
         QTRY_VERIFY(terminal(beta) && terminal(beta)->hasActiveFocus());
 
+        // Until it is through, the terminal's place says how far it is.
+        auto *connecting = item(item(window->contentItem(), "pane-" + QString::number(beta)), "connecting");
+        QVERIFY(connecting);
+        QTRY_VERIFY(connecting->isVisible() && item(connecting, "phase")->property("text").toString().contains("password"));
+        QTRY_VERIFY(!connecting->isVisible());
         // The terminal wears the theme, and follows a switch while connected.
         auto corner = [&] {
             auto *t = terminal(beta);
@@ -1090,8 +1142,13 @@ private slots:
         QCOMPARE(workspace.tabs().size(), 2);
         const int alpha = workspace.focusedPane();
         QTRY_VERIFY(terminal(alpha) && terminal(alpha)->hasActiveFocus());
+        // The list shows whose tab is in front.
+        auto marked = [&](const char *host) { auto *row = item(window->contentItem(), host); return row && row->property("open").toBool(); };
+        search->setProperty("text", "");
+        QTRY_VERIFY(marked("host-1") && !marked("host-2"));
         QTest::keyClick(window, Qt::Key_Tab, Qt::ControlModifier);
         QCOMPARE(workspace.currentTab(), 0);
+        QTRY_VERIFY(marked("host-2") && !marked("host-1"));
         QTRY_VERIFY(terminal(second)->hasActiveFocus());
         QVERIFY(!terminal(alpha)->isVisible());
         QTest::keyClick(window, Qt::Key_Backtab, shift);

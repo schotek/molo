@@ -236,7 +236,7 @@ QVariantMap Backend::tunnel(const QString &id) const {
             tunnel = t;
     return {{"id", tunnel.id}, {"label", tunnel.label}, {"host", tunnel.host}, {"remote", tunnel.remote},
             {"bindAddress", tunnel.bindAddress}, {"bindPort", tunnel.bindPort}, {"targetAddress", tunnel.targetAddress},
-            {"targetPort", tunnel.targetPort}, {"unverified", tunnel.unverified}};
+            {"targetPort", tunnel.targetPort}, {"unverified", tunnel.unverified}, {"browser", tunnel.browser}};
 }
 
 void Backend::saveTunnel(const QVariantMap &fields) {
@@ -246,6 +246,7 @@ void Backend::saveTunnel(const QVariantMap &fields) {
     tunnel.label = fields["label"].toString().trimmed();
     tunnel.host = fields["host"].toString();
     tunnel.remote = fields["remote"].toBool();
+    tunnel.browser = fields.value("browser", true).toBool();
     tunnel.bindAddress = fields["bindAddress"].toString().trimmed();
     tunnel.targetAddress = fields["targetAddress"].toString().trimmed();
     tunnel.bindPort = fields["bindPort"].toString().trimmed().toInt();

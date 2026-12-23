@@ -20,6 +20,7 @@
     "one": "Change it for %Ln other host with the same login too",
     "other": "Change it for %Ln other hosts with the same login too"
   },
+  "Checking that it is the right server…": "Checking that it is the right server…",
   "Close": "Close",
   "Close %Ln live terminals? Whatever is running in them ends.": {
     "one": "Close %Ln live terminal? Whatever is running in it ends.",
@@ -72,6 +73,10 @@
   "Leads to, as seen from the server": "Leads to, as seen from the server",
   "Leads to, as seen from this computer": "Leads to, as seen from this computer",
   "Left out: %1 links or special files": "Left out: %1 links or special files",
+  "Logging in with a key…": "Logging in with a key…",
+  "Logging in with a password…": "Logging in with a password…",
+  "Logging in…": "Logging in…",
+  "Looking the server up…": "Looking the server up…",
   "Lost, connecting again…": "Lost, connecting again…",
   "Move %1 to the trash?": "Move %1 to the trash?",
   "Move %Ln items to the trash?": {
@@ -94,7 +99,9 @@
   "Nobody has confirmed which way this one goes. Saving it settles that.": "Nobody has confirmed which way this one goes. Saving it settles that.",
   "Nobody has confirmed which way this tunnel goes. It would open %1 on the server and lead it to %2 on this computer. Start it?": "Nobody has confirmed which way this tunnel goes. It would open %1 on the server and lead it to %2 on this computer. Start it?",
   "Nobody has confirmed which way this tunnel goes. Start it from Molo's window.": "Nobody has confirmed which way this tunnel goes. Start it from Molo's window.",
+  "Open it in the browser once it is on": "Open it in the browser once it is on",
   "Open the folder": "Open the folder",
+  "Opening…": "Opening…",
   "Opens on the server at": "Opens on the server at",
   "Opens on the server, leads to this computer's side": "Opens on the server, leads to this computer's side",
   "Opens on this computer at": "Opens on this computer at",
@@ -108,6 +115,7 @@
   "Port %1 is used by another program": "Port %1 is used by another program",
   "Port %1 is used by the tunnel %2": "Port %1 is used by the tunnel %2",
   "Quit": "Quit",
+  "Reaching the server…": "Reaching the server…",
   "Read the folder again": "Read the folder again",
   "Rename": "Rename",
   "Replace": "Replace",

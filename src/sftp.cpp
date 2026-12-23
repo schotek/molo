@@ -112,6 +112,7 @@ bool Sftp::open(const QString &program, const QStringList &arguments) {
     m_process = std::make_unique<QProcess>();
     m_buffer.clear();
     m_said.clear();
+    m_talk = {};
     m_replies.clear();
     m_process->start(program, arguments);
     if (!m_process->waitForStarted()) {
@@ -142,18 +143,29 @@ quint32 Sftp::send(quint8 type, const QByteArray &payload) {
     return id;
 }
 
+void Sftp::listen() {
+    QByteArray text;
+    const QStringList phases = m_talk.take(m_process->readAllStandardError(), &text);
+    m_said = (m_said + text).right(4096);
+    if (m_phase)
+        for (const QString &phase : phases)
+            m_phase(phase);
+}
+
 // Waits for bytes from the server.
 bool Sftp::more() {
     QElapsedTimer waited;
     waited.start();
     while (!*m_abort) {
-        m_said = (m_said + m_process->readAllStandardError()).right(4096);
+        listen();
         const QByteArray bytes = m_process->readAllStandardOutput();
         if (!bytes.isEmpty()) {
             m_buffer += bytes;
             return true;
         }
         if (!isOpen()) {
+            listen();
+            m_said += m_talk.flush();
             const QList<QByteArray> lines = m_said.trimmed().split('\n');
             error = QString::fromUtf8(lines.last()).trimmed();
             if (error.isEmpty())

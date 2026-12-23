@@ -139,6 +139,8 @@ void SystemdUnits::start(const QString &tunnel) {
                         "--property=StandardError=append:" + Ssh::tunnelFile(tunnel, "log")};
     if (const QString data = qEnvironmentVariable("MOLO_DATA_DIR"); !data.isEmpty())
         command << "--setenv=MOLO_DATA_DIR=" + data;
+    if (const QString browser = qEnvironmentVariable("MOLO_BROWSER"); !browser.isEmpty())
+        command << "--setenv=MOLO_BROWSER=" + browser;
     command << "--" << m_program << "tunnel" << "run" << tunnel;
     // A failed service stays around under its name until it is let go.
     const QString unit = unitName(tunnel);

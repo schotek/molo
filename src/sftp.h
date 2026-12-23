@@ -10,6 +10,7 @@
 #include <memory>
 
 #include "files.h"
+#include "sshtalk.h"
 
 // An SFTP session (protocol version 3, the one OpenSSH speaks) with a program
 // that carries it, such as `molo sftp <id>`. Every call blocks, so it belongs
@@ -32,7 +33,10 @@ public:
 
     // abort ends whatever goes on at once, for when the window closes.
     // cancel lets a transfer stop and tidy up after itself.
-    Sftp(const std::atomic<bool> *abort, const std::atomic<bool> *cancel) : m_abort(abort), m_cancel(cancel) {}
+    // phase hears how far a connection is, on this thread.
+    using Phase = std::function<void(const QString &phase)>;
+    Sftp(const std::atomic<bool> *abort, const std::atomic<bool> *cancel, const Phase &phase = {})
+        : m_abort(abort), m_cancel(cancel), m_phase(phase) {}
     ~Sftp() override;
 
     bool open(const QString &program, const QStringList &arguments);
@@ -71,6 +75,7 @@ private:
     quint32 send(quint8 type, const QByteArray &payload);
     bool receive(quint32 id, Reply *reply);
     bool more();
+    void listen();
     bool status(quint32 id);
     bool failed(const Reply &reply);
     bool simple(quint8 type, const QByteArray &payload) { return status(send(type, payload)); }
@@ -81,6 +86,8 @@ private:
 
     const std::atomic<bool> *m_abort;
     const std::atomic<bool> *m_cancel;
+    Phase m_phase;
+    SshTalk m_talk;
     std::unique_ptr<QProcess> m_process;
     QByteArray m_buffer;
     QByteArray m_said;

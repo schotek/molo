@@ -31,8 +31,13 @@ void FileBrowser::measure() {
 }
 
 FileThread::Open FileBrowser::opener() const {
-    return [program = m_program, arguments = QStringList{"sftp", m_host}](const std::atomic<bool> *abort, const std::atomic<bool> *cancel, QString *error) {
-        auto sftp = std::make_unique<Sftp>(abort, cancel);
+    return [program = m_program, arguments = QStringList{"sftp", m_host, "--progress"},
+            self = const_cast<FileBrowser *>(this)](const std::atomic<bool> *abort, const std::atomic<bool> *cancel, QString *error) {
+        // The threads end before the browser does.
+        auto sftp = std::make_unique<Sftp>(abort, cancel, [self](const QString &phase) {
+            QMetaObject::invokeMethod(self, [self, phase] { self->setPhase(phase); }, Qt::QueuedConnection);
+        });
+        QMetaObject::invokeMethod(self, [self] { self->setPhase({}); }, Qt::QueuedConnection);
         if (!sftp->open(program, arguments))
             *error = sftp->error;
         return sftp;

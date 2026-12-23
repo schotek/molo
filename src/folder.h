@@ -44,6 +44,8 @@ class Folder : public QObject {
     Q_PROPERTY(QVariantList entries READ entries NOTIFY entriesChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
     Q_PROPERTY(QString error READ error NOTIFY changed)
+    // How far a connection is, as SshTalk has it.
+    Q_PROPERTY(QString phase READ phase NOTIFY phaseChanged)
 
 public:
     using QObject::QObject;
@@ -52,6 +54,7 @@ public:
     QVariantList entries() const { return m_shown; }
     bool busy() const { return m_busy > 0; }
     QString error() const { return m_error; }
+    QString phase() const { return m_phase; }
 
     Q_INVOKABLE void start();
     // A path as typed: absolute, or from the open folder; ~ is home.
@@ -71,6 +74,7 @@ signals:
     void changed();
     void entriesChanged();
     void busyChanged();
+    void phaseChanged();
     // A folder was read; select is what to stand on, if anything.
     void opened(const QString &select);
 
@@ -80,6 +84,7 @@ protected:
     virtual QByteArray first() const { return "."; }
     const Files::Entry *find(const QString &name) const;
     const QByteArray &rawPath() const { return m_path; }
+    void setPhase(const QString &phase);
 
 private:
     void read(const std::function<bool(Files &, QByteArray *path)> &where, const QString &select);
@@ -95,5 +100,6 @@ private:
     // Something arrived in this folder while it was busy.
     QByteArray m_stale;
     QString m_error;
+    QString m_phase;
     FileThread m_thread;
 };

@@ -42,6 +42,11 @@ void Folder::setError(const QString &error) {
     emit changed();
 }
 
+void Folder::setPhase(const QString &phase) {
+    m_phase = phase;
+    emit phaseChanged();
+}
+
 void Folder::setBusy(int by) {
     m_busy += by;
     emit busyChanged();

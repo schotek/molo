@@ -7,7 +7,7 @@ import QtQuick.Layouts
 Popup {
     id: dialog
 
-    property var tunnel: ({ id: "", label: "", host: "", remote: false, bindAddress: "", bindPort: 0, targetAddress: "", targetPort: 0, unverified: false })
+    property var tunnel: ({ id: "", label: "", host: "", remote: false, bindAddress: "", bindPort: 0, targetAddress: "", targetPort: 0, unverified: false, browser: true })
     property string message: ""
     property bool rightToLeft: false
     readonly property string hostName: hostBox.currentText
@@ -24,13 +24,14 @@ Popup {
         bindPort.text = tunnel.bindPort || ""
         targetAddress.text = tunnel.targetAddress
         targetPort.text = tunnel.targetPort || ""
+        browserBox.checked = tunnel.browser
         open()
     }
     function save() {
         message = ""
         backend.saveTunnel({ id: tunnel.id, label: nameField.text,
                              host: hostBox.currentIndex < 0 ? "" : backend.choices[hostBox.currentIndex].id,
-                             remote: directionBox.currentIndex === 1,
+                             remote: directionBox.currentIndex === 1, browser: browserBox.checked,
                              bindAddress: bindAddress.text, bindPort: bindPort.text,
                              targetAddress: targetAddress.text, targetPort: targetPort.text })
     }
@@ -129,6 +130,14 @@ Popup {
                 onAccepted: dialog.save()
             }
             PortField { id: targetPort; objectName: "targetPort" }
+        }
+        CheckBox {
+            id: browserBox
+            objectName: "tunnelBrowser"
+            Layout.fillWidth: true
+            // The other way, there is nothing on this computer to open.
+            visible: directionBox.currentIndex !== 1
+            text: qsTr("Open it in the browser once it is on")
         }
         Label {
             objectName: "tunnelMessage"

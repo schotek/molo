@@ -8,6 +8,7 @@
 #include <cstdio>
 
 #include "backend.h"
+#include "browse.h"
 #include "importer.h"
 #include "secrets.h"
 #include "ssh.h"
@@ -122,22 +123,28 @@ int switchTunnel(QCoreApplication &app, const QString &id, bool on) {
 
 int runCommand(int argc, char *argv[]) {
     const QByteArray command = argc > 1 ? argv[1] : "";
-    const bool askpass = Ssh::isAskpass() && command != "connect";
+    // ssh asks with a single argument, and hands what it runs the same environment.
+    const bool askpass = Ssh::isAskpass() && argc <= 2;
     if ((argc < 2 || (command == "open" && argc <= 3)) && !askpass)
         return -1;
 
     QCoreApplication app(argc, argv);
     if (askpass)
         return Ssh::askpass(QString::fromLocal8Bit(command));
-    if (command == "connect" && argc == 3)
-        return Ssh::connect(QString::fromLocal8Bit(argv[2]), QCoreApplication::applicationFilePath());
-    if (command == "sftp" && argc == 3)
-        return Ssh::runSftp(QString::fromLocal8Bit(argv[2]), QCoreApplication::applicationFilePath());
+    const bool progress = argc == 4 && qstrcmp(argv[3], "--progress") == 0;
+    if (command == "connect" && (argc == 3 || progress))
+        return Ssh::connect(QString::fromLocal8Bit(argv[2]), QCoreApplication::applicationFilePath(), progress);
+    if (command == "sftp" && (argc == 3 || progress))
+        return Ssh::runSftp(QString::fromLocal8Bit(argv[2]), QCoreApplication::applicationFilePath(), progress);
     if (command == "tunnel" && argc == 4) {
         const QByteArray what = argv[2];
         const QString id = QString::fromLocal8Bit(argv[3]);
         if (what == "run")
             return Ssh::runTunnel(id, QCoreApplication::applicationFilePath());
+        if (what == "opened" && SystemdUnits::validId(id))
+            return Browse::opened(id, QCoreApplication::applicationFilePath());
+        if (what == "browse")
+            return Browse::browse(id);
         if ((what == "start" || what == "stop") && SystemdUnits::validId(id))
             return switchTunnel(app, id, what == "start");
     }

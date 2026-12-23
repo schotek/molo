@@ -17,6 +17,9 @@ Add one with `+`, and change or delete one with `⋯` on its row. Hosts from an
 import may share a password; a new password is for the edited host alone unless
 the dialog is told to change it for the others too.
 
+While a host is connecting, its place in the window says how far it is. That
+makes way as soon as ssh asks or reports something.
+
 Terminals of one host share a connection, so only the first one logs in. It
 stays open for a minute after the last one closes.
 
@@ -58,7 +61,13 @@ systemd user service (`molo-tunnel-<id>`), so it stays up after the window
 closes, until it is switched off or you log out. One that worked and dropped
 connects again by itself, a minute apart at most. One that never worked, or that
 the server refuses to log in, stays off and shows why, because repeated wrong
-logins get people locked out. One whose direction was guessed by the import asks
+logins get people locked out.
+
+Once a tunnel is on, what it leads to opens in the default browser, over https
+if the port speaks it. Turn that off in the tunnel's dialog where there is no web
+page, such as for a database. It doesn't open again when a dropped tunnel is back.
+
+A tunnel whose direction was guessed by the import asks
 before it starts, until it is saved in its dialog.
 
 ## Bar widget

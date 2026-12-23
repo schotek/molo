@@ -274,11 +274,12 @@ FocusScope {
             }
 
 
-            Label {
-                anchors.centerIn: parent
-                visible: panel.folder.path === "" && panel.folder.error === ""
-                color: panel.shell.muted
-                text: qsTr("Connecting…")
+            Connecting {
+                objectName: "connecting"
+                anchors.fill: parent
+                hostName: panel.title
+                phase: panel.folder.phase
+                active: panel.folder.path === "" && panel.folder.busy
             }
         }
     }

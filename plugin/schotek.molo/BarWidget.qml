@@ -24,14 +24,15 @@ BarWidget {
   property var tunnels: []
   property string problem: ""
   property string query: ""
-  property int current: 0
+  // The row the arrows are on, or -1.
+  property int current: -1
 
   readonly property int runningCount: tunnels.filter(function(t) { return t.state === "running" }).length
   readonly property bool anyFailed: tunnels.some(function(t) { return t.state === "failed" })
 
   property bool popupOpen: false
   function close() { popupOpen = false }
-  onPopupOpenChanged: if (popupOpen) { query = ""; current = 0; problem = "" }
+  onPopupOpenChanged: if (popupOpen) { query = ""; current = -1; problem = "" }
 
   Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
 
@@ -142,7 +143,10 @@ BarWidget {
       if (matches(hosts[j].name + " " + hosts[j].detail)) out.push({ kind: "host", item: hosts[j] })
     return out
   }
-  readonly property int row: Math.max(0, Math.min(current, rows.length - 1))
+  readonly property int row: Math.min(current, rows.length - 1)
+  // Without the arrows, Enter takes the first match of what is typed.
+  function enter() { root.activate(root.rows[root.row >= 0 ? root.row : words.length > 0 ? 0 : -1]) }
+  function follow() { if (root.row >= 0) list.positionViewAtIndex(root.row, ListView.Contain) }
 
   WidgetButton {
     id: button
@@ -188,11 +192,11 @@ BarWidget {
         foreground: Commons.Color.popups.text
         placeholderText: strings.t("search")
         text: root.query
-        onTextEdited: { root.query = text; root.current = 0 }
-        Keys.onDownPressed: { root.current = Math.min(root.rows.length - 1, root.row + 1); list.positionViewAtIndex(root.row, ListView.Contain) }
-        Keys.onUpPressed: { root.current = Math.max(0, root.row - 1); list.positionViewAtIndex(root.row, ListView.Contain) }
-        Keys.onReturnPressed: root.activate(root.rows[root.row])
-        Keys.onEnterPressed: root.activate(root.rows[root.row])
+        onTextEdited: { root.query = text; root.current = -1 }
+        Keys.onDownPressed: { root.current = Math.min(root.rows.length - 1, root.row + 1); root.follow() }
+        Keys.onUpPressed: { root.current = Math.min(root.rows.length - 1, Math.max(0, root.row - 1)); root.follow() }
+        Keys.onReturnPressed: root.enter()
+        Keys.onEnterPressed: root.enter()
         Keys.onEscapePressed: root.close()
       }
 
@@ -216,7 +220,7 @@ BarWidget {
         spacing: Style.space(2)
         boundsBehavior: Flickable.StopAtBounds
         // A tunnel that changes state makes the list anew, from the top.
-        onModelChanged: Qt.callLater(function() { list.positionViewAtIndex(root.row, ListView.Contain) })
+        onModelChanged: Qt.callLater(root.follow)
 
         delegate: Column {
           id: entry
@@ -247,7 +251,7 @@ BarWidget {
               anchors.fill: parent
               hoverEnabled: true
               cursorShape: Qt.PointingHandCursor
-              onClicked: { root.current = entry.index; root.activate(entry.modelData) }
+              onClicked: root.activate(entry.modelData)
             }
 
             Column {

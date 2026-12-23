@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
+import QtQuick.Shapes
 import molo
 
 ApplicationWindow {
@@ -29,9 +30,13 @@ ApplicationWindow {
     property bool leaving: false
     // What the side lists.
     property bool listsTunnels: false
-    readonly property var selectedTunnel: listsTunnels && tunnelList.current < tunnelList.count ? tunnels.list[tunnelList.current] : null
+    // Nothing is, until the arrows go for a row; what is typed picks its first
+    // match, without marking it.
+    readonly property var selectedTunnel: listsTunnels ? pick(tunnels.list, tunnelList.current) : null
     readonly property bool inFiles: { const tab = workspace.tabs[workspace.currentTab]; return tab !== undefined && tab.files }
-    readonly property var selected: !listsTunnels && list.currentItem ? list.currentItem.modelData : null
+    readonly property var selected: !listsTunnels ? pick(backend.hosts, list.current) : null
+    function pick(rows, index) { return rows[index >= 0 ? index : search.text !== "" ? 0 : -1] || null }
+    function unmark() { list.current = -1; tunnelList.current = -1 }
 
     function size(bytes) {
         translator.language
@@ -87,6 +92,8 @@ ApplicationWindow {
             tunnelDialog.edit(selectedTunnel.id)
         else if (selected)
             hostDialog.edit(selected.id)
+        else if (!listsTunnels && backend.names[workspace.focusedHost])
+            hostDialog.edit(workspace.focusedHost)
     }
     function find(inTunnels) {
         listsTunnels = inTunnels
@@ -154,7 +161,7 @@ ApplicationWindow {
         function onHostSaved(id) {
             const index = backend.hosts.findIndex(host => host.id === id)
             if (index >= 0)
-                list.currentIndex = index
+                list.positionViewAtIndex(index, ListView.Contain)
         }
         function onFailed(message) { if (!hostDialog.opened && !tunnelDialog.opened) notice.show(message) }
         // One that is on takes the change on right away.
@@ -164,7 +171,7 @@ ApplicationWindow {
                 tunnels.restart(id)
             const index = tunnels.list.findIndex(tunnel => tunnel.id === id)
             if (index >= 0)
-                tunnelList.current = index
+                tunnelList.positionViewAtIndex(index, ListView.Contain)
         }
     }
     Connections {
@@ -270,16 +277,17 @@ ApplicationWindow {
                         Layout.preferredHeight: 44
                         focus: true
                         placeholderText: win.listsTunnels ? qsTr("Search tunnels") : qsTr("Search hosts")
-                        onTextChanged: { backend.filter = text; list.currentIndex = 0; tunnelList.current = 0 }
-                        Keys.onDownPressed: win.listsTunnels ? tunnelList.step(1) : list.incrementCurrentIndex()
-                        Keys.onUpPressed: win.listsTunnels ? tunnelList.step(-1) : list.decrementCurrentIndex()
+                        onTextChanged: { backend.filter = text; win.unmark() }
+                        onActiveFocusChanged: if (!activeFocus && win.free) win.unmark()
+                        Keys.onDownPressed: win.listsTunnels ? tunnelList.step(1) : list.step(1)
+                        Keys.onUpPressed: win.listsTunnels ? tunnelList.step(-1) : list.step(-1)
                         Keys.onEscapePressed: if (text !== "") text = ""; else win.focusPane()
                         Keys.onReturnPressed: event => connect(event)
                         Keys.onEnterPressed: event => connect(event)
                         function connect(event) {
                             if (win.listsTunnels) {
-                                if (tunnelList.current < tunnelList.count)
-                                    win.toggleTunnel(tunnels.list[tunnelList.current])
+                                if (win.selectedTunnel)
+                                    win.toggleTunnel(win.selectedTunnel)
                                 return
                             }
                             if (!win.selected)
@@ -309,6 +317,20 @@ ApplicationWindow {
                 ListView {
                     id: list
                     objectName: "list"
+                    // Brings the host of the tab in front into view.
+                    readonly property string openHost: workspace.focusedHost
+                    onOpenHostChanged: {
+                        const index = backend.hosts.findIndex(host => host.id === openHost)
+                        if (index >= 0)
+                            positionViewAtIndex(index, ListView.Contain)
+                    }
+                    // The row the arrows are on, or -1.
+                    property int current: -1
+                    function step(by) {
+                        current = Math.min(count - 1, Math.max(0, current + by))
+                        if (current >= 0)
+                            positionViewAtIndex(current, ListView.Contain)
+                    }
                     visible: !win.listsTunnels
                     Layout.fillWidth: true
                     Layout.fillHeight: true
@@ -326,18 +348,19 @@ ApplicationWindow {
                         required property int index
                         required property var modelData
                         readonly property bool live: workspace.liveHosts[modelData.id] !== undefined
+                        // The one in front, in the tab that shows.
+                        readonly property bool open: workspace.focusedHost === modelData.id
 
                         objectName: "host-" + modelData.id
                         width: ListView.view.width
                         height: 52
                         radius: Math.min(4, theme.radius)
-                        color: ListView.isCurrentItem ? Qt.alpha(theme.accent, 0.22)
-                             : hover.hovered ? Qt.alpha(theme.accent, 0.1) : "transparent"
+                        color: index === list.current ? Qt.alpha(theme.accent, 0.22)
+                             : open || hover.hovered ? Qt.alpha(theme.accent, 0.1) : "transparent"
 
                         HoverHandler { id: hover }
                         TapHandler {
                             onTapped: {
-                                list.currentIndex = row.index
                                 win.show(row.modelData)
                             }
                         }
@@ -371,15 +394,31 @@ ApplicationWindow {
                             objectName: "files-" + row.modelData.id
                             anchors.right: editButton.left
                             anchors.verticalCenter: parent.verticalCenter
+                            width: 32
                             height: 36
-                            leftPadding: 6
-                            rightPadding: 6
-                            text: qsTr("Files")
-                            font.pixelSize: 12
                             opacity: editButton.opacity
                             focusPolicy: Qt.NoFocus
+                            Accessible.name: qsTr("Files")
+                            ToolTip.visible: hovered
+                            ToolTip.delay: 600
+                            ToolTip.text: qsTr("Files")
+                            contentItem: Item {
+                                // The outline of a folder.
+                                Shape {
+                                    anchors.centerIn: parent
+                                    width: 17
+                                    height: 14
+                                    preferredRendererType: Shape.CurveRenderer
+                                    ShapePath {
+                                        strokeColor: Qt.alpha(theme.foreground, 0.8)
+                                        strokeWidth: 1.2
+                                        fillColor: "transparent"
+                                        joinStyle: ShapePath.RoundJoin
+                                        PathSvg { path: "M1 2 L1 13 L16 13 L16 3.5 L8 3.5 L6.5 1.5 L1.5 1.5 Z" }
+                                    }
+                                }
+                            }
                             onClicked: {
-                                list.currentIndex = row.index
                                 workspace.showFiles(row.modelData.id, row.modelData.name)
                                 win.focusPane()
                             }
@@ -389,14 +428,13 @@ ApplicationWindow {
                             objectName: "edit-" + row.modelData.id
                             anchors.right: dot.left
                             anchors.verticalCenter: parent.verticalCenter
-                            width: 36
+                            width: 32
                             height: 36
                             text: "⋯"
-                            opacity: hover.hovered || row.ListView.isCurrentItem ? 1 : 0
+                            opacity: row.open || hover.hovered || row.index === list.current ? 1 : 0
                             focusPolicy: Qt.NoFocus
                             Accessible.name: qsTr("Edit host")
                             onClicked: {
-                                list.currentIndex = row.index
                                 hostDialog.edit(row.modelData.id)
                             }
                         }
@@ -404,9 +442,10 @@ ApplicationWindow {
                         Rectangle {
                             id: dot
                             anchors.right: parent.right
-                            anchors.rightMargin: 12
+                            // The buttons go all the way right without it.
+                            anchors.rightMargin: row.live ? 12 : 4
                             anchors.verticalCenter: parent.verticalCenter
-                            width: 8
+                            width: row.live ? 8 : 0
                             height: 8
                             radius: 4
                             color: theme.accent
@@ -434,10 +473,11 @@ ApplicationWindow {
                     objectName: "tunnelList"
                     // Its own, because the view's starts over whenever a
                     // tunnel changes state and the list is made anew.
-                    property int current: 0
+                    property int current: -1
                     function step(by) {
-                        current = Math.max(0, Math.min(count - 1, current + by))
-                        positionViewAtIndex(current, ListView.Contain)
+                        current = Math.min(count - 1, Math.max(0, current + by))
+                        if (current >= 0)
+                            positionViewAtIndex(current, ListView.Contain)
                     }
 
                     Layout.fillWidth: true
@@ -468,7 +508,6 @@ ApplicationWindow {
                         HoverHandler { id: tunnelHover }
                         TapHandler {
                             onTapped: {
-                                tunnelList.current = tunnelRow.index
                                 win.toggleTunnel(tunnelRow.entry)
                             }
                         }
@@ -533,7 +572,6 @@ ApplicationWindow {
                             focusPolicy: Qt.NoFocus
                             Accessible.name: qsTr("Edit tunnel")
                             onClicked: {
-                                tunnelList.current = tunnelRow.index
                                 tunnelDialog.edit(tunnelRow.entry.id)
                             }
                         }
@@ -645,6 +683,14 @@ ApplicationWindow {
                             onClicked: win.closeTab(tab.index)
                         }
                     }
+                }
+
+                // Where the tabs end and the terminal begins.
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 1
+                    visible: tabBar.visible
+                    color: Qt.alpha(win.muted, 0.4)
                 }
 
                 Item {

@@ -27,6 +27,8 @@ struct Tunnel {
     int targetPort = 0;
     // The direction was guessed from the export and nobody has confirmed it.
     bool unverified = false;
+    // Whether what it leads to opens in the browser once it is on.
+    bool browser = true;
 };
 
 // Everything Molo knows apart from passwords, which live in the keyring.

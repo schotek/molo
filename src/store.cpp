@@ -44,7 +44,8 @@ bool Store::load(const QString &directory, Store *store, QString *error) {
         const QJsonObject o = value.toObject();
         store->tunnels << Tunnel{o["id"].toString(), o["label"].toString(), o["host"].toString(),
                                  o["remote"].toBool(), o["bindAddress"].toString(), o["bindPort"].toInt(),
-                                 o["targetAddress"].toString(), o["targetPort"].toInt(), o["unverified"].toBool()};
+                                 o["targetAddress"].toString(), o["targetPort"].toInt(), o["unverified"].toBool(),
+                                 o["browser"].toBool(true)};
     }
     return true;
 }
@@ -59,7 +60,7 @@ bool Store::save(const QString &directory, QString *error) const {
         tunnelArray << QJsonObject{{"id", t.id}, {"label", t.label}, {"host", t.host}, {"remote", t.remote},
                                    {"bindAddress", t.bindAddress}, {"bindPort", t.bindPort},
                                    {"targetAddress", t.targetAddress}, {"targetPort", t.targetPort},
-                                   {"unverified", t.unverified}};
+                                   {"unverified", t.unverified}, {"browser", t.browser}};
 
     // Addresses and user names are nobody else's business.
     if (!QDir().mkpath(directory)

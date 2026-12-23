@@ -7,16 +7,32 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
+#include <csignal>
 #include <fcntl.h>
+#include <poll.h>
+extern "C" { // glibc's header leaves it to those who include it.
+#include <sys/pidfd.h>
+}
+#include <sys/wait.h>
 #include <termios.h>
 #include <unistd.h>
 #include <vector>
 
 #include "secrets.h"
+#include "sshtalk.h"
 
 namespace {
 
 constexpr auto askpassVariable = "MOLO_ASKPASS_IDENTITY";
+// Set when a window shows how far the connection is.
+constexpr auto progressVariable = "MOLO_PROGRESS";
+
+// Tells the window, as a title of the terminal it runs. It takes no room there.
+void tell(int terminal, const QByteArray &phase) {
+    const QByteArray title = "\033]2;molo:" + phase + "\007";
+    if (write(terminal, title.constData(), size_t(title.size())) < 0)
+        return;
+}
 
 // Marks that the ssh with this process id has already been given the stored
 // password, so a refused one isn't sent again and again.
@@ -29,6 +45,9 @@ int askInTerminal(const QString &prompt) {
     const int tty = open("/dev/tty", O_RDWR | O_CLOEXEC);
     if (tty < 0)
         return 1;
+    // The question has to be seen.
+    if (qEnvironmentVariableIsSet(progressVariable))
+        tell(tty, "says");
     const QByteArray question = prompt.toUtf8();
     termios before;
     const bool hide = !Ssh::echoes(prompt) && tcgetattr(tty, &before) == 0;
@@ -91,7 +110,9 @@ bool Ssh::asksForPassword(const QString &prompt) {
 
 bool Ssh::echoes(const QString &prompt) { return prompt.contains("(yes/no") || prompt.contains("'yes', 'no'"); }
 
-QStringList Ssh::tunnelArguments(const Tunnel &tunnel, const Host &host, const QString &dataDirectory) {
+QStringList Ssh::tunnelArguments(const Tunnel &tunnel, const Host &host, const QString &dataDirectory, const QString &program) {
+    // For the shell ssh runs it in, and for ssh, which looks for %.
+    const auto shellQuoted = [](QString text) { return '\'' + text.replace('%', "%%").replace('\'', "'\\''") + '\''; };
     // An IPv6 address needs brackets to keep its colons to itself.
     const auto bracketed = [](const QString &address) { return address.contains(':') ? '[' + address + ']' : address; };
     const QString forward = bracketed(tunnel.bindAddress) + ':' + QString::number(tunnel.bindPort) + ':'
@@ -101,7 +122,7 @@ QStringList Ssh::tunnelArguments(const Tunnel &tunnel, const Host &host, const Q
                           // Nobody is there to type another.
                           "-o", "NumberOfPasswordPrompts=1",
                           // Runs once logged in, which is when the tunnel is up.
-                          "-o", "PermitLocalCommand=yes", "-o", "LocalCommand=systemd-notify --ready && touch '" + tunnelFile(tunnel.id, "up") + "'",
+                          "-o", "PermitLocalCommand=yes", "-o", "LocalCommand=" + shellQuoted(program) + " tunnel opened " + shellQuoted(tunnel.id),
                           "-o", "ConnectTimeout=20"};
     // A connection of its own, so it neither ends with a terminal's nor keeps
     // one open. ssh takes the first value it sees for an option.
@@ -165,6 +186,82 @@ int become(const Host &host, const QStringList &arguments, const QString &progra
     return 1;
 }
 
+// Runs ssh and stays beside it, to tell the window how far it is. ssh's own
+// words pass through; what the server's side says never comes this way.
+int runWithProgress(const Host &host, const QStringList &arguments, const QString &program) {
+    int ends[2];
+    if (pipe2(ends, O_CLOEXEC) != 0)
+        return become(host, arguments, program);
+    const pid_t ssh = fork();
+    if (ssh < 0) {
+        close(ends[0]);
+        close(ends[1]);
+        return become(host, arguments, program);
+    }
+    if (ssh == 0) {
+        qputenv(progressVariable, "1");
+        dup2(ends[1], STDERR_FILENO);
+        _exit(become(host, QStringList{"-v"} + arguments, program));
+    }
+    close(ends[1]);
+    // Ctrl+C is for ssh, whose end is then the end of this too.
+    signal(SIGINT, SIG_IGN);
+    signal(SIGQUIT, SIG_IGN);
+
+    SshTalk talk;
+    const auto pass = [](const QByteArray &text) {
+        if (text.isEmpty())
+            return;
+        tell(STDERR_FILENO, "says");
+        for (qsizetype at = 0; at < text.size();) {
+            const ssize_t wrote = write(STDERR_FILENO, text.constData() + at, size_t(text.size() - at));
+            if (wrote < 0 && errno == EINTR)
+                continue;
+            if (wrote <= 0)
+                return;
+            at += wrote;
+        }
+    };
+    // False once there is nothing more to come.
+    const auto hear = [&] {
+        char bytes[4096];
+        const ssize_t got = read(ends[0], bytes, sizeof bytes);
+        if (got <= 0)
+            return got < 0 && errno == EINTR;
+        QByteArray text;
+        for (const QString &phase : talk.take(QByteArray(bytes, got), &text))
+            tell(STDERR_FILENO, phase.toLatin1());
+        pass(text);
+        return true;
+    };
+
+    const int ended = pidfd_open(ssh, 0);
+    pollfd waits[] = {{ends[0], POLLIN, 0}, {ended, POLLIN, 0}};
+    while (ended >= 0) {
+        const int ready = poll(waits, 2, talk.holds() ? 200 : -1);
+        if (ready < 0 && errno != EINTR)
+            break;
+        if (ready == 0) {
+            // A line without an end, such as a question, isn't kept back.
+            pass(talk.flush());
+            if (talk.holds())
+                poll(waits, 2, -1);
+        }
+        if (ready > 0 && waits[0].revents && !hear())
+            waits[0].fd = -1;
+        if (ready > 0 && waits[1].revents)
+            break;
+    }
+    int status = 0;
+    while (waitpid(ssh, &status, 0) < 0 && errno == EINTR) {}
+    // What it said last. The connection may go on for other terminals and keep
+    // its end open, so this doesn't wait for more.
+    pollfd rest{ends[0], POLLIN, 0};
+    while (waits[0].fd >= 0 && poll(&rest, 1, 0) > 0 && (rest.revents & POLLIN) && hear()) {}
+    pass(talk.flush());
+    return WIFEXITED(status) ? WEXITSTATUS(status) : 255;
+}
+
 bool loadStore(Store *store) {
     QString error;
     if (Store::load(Store::defaultDirectory(), store, &error))
@@ -175,7 +272,7 @@ bool loadStore(Store *store) {
 
 } // namespace
 
-int Ssh::connect(const QString &hostId, const QString &program) {
+int Ssh::connect(const QString &hostId, const QString &program, bool progress) {
     Store store;
     if (!loadStore(&store))
         return 1;
@@ -185,7 +282,8 @@ int Ssh::connect(const QString &hostId, const QString &program) {
         return 1;
     }
     qputenv("TERM", "xterm-256color");
-    return become(*host, arguments(*host, Store::defaultDirectory(), runtimeDirectory()), program);
+    const QStringList ssh = arguments(*host, Store::defaultDirectory(), runtimeDirectory());
+    return progress ? runWithProgress(*host, ssh, program) : become(*host, ssh, program);
 }
 
 int Ssh::runTunnel(const QString &tunnelId, const QString &program) {
@@ -210,7 +308,7 @@ int Ssh::runTunnel(const QString &tunnelId, const QString &program) {
     for (const Tunnel &tunnel : store.tunnels) {
         const Host *host = store.host(tunnel.host);
         if (tunnel.id == tunnelId && host)
-            return become(*host, tunnelArguments(tunnel, *host, Store::defaultDirectory()), program);
+            return become(*host, tunnelArguments(tunnel, *host, Store::defaultDirectory(), program), program);
     }
     fprintf(stderr, "molo: no tunnel with the id %s\n", qPrintable(tunnelId));
     return 1;
@@ -235,7 +333,7 @@ int Ssh::askpass(const QString &prompt) {
     return askInTerminal(prompt);
 }
 
-int Ssh::runSftp(const QString &hostId, const QString &program) {
+int Ssh::runSftp(const QString &hostId, const QString &program, bool progress) {
     Store store;
     if (!loadStore(&store))
         return 1;
@@ -247,6 +345,7 @@ int Ssh::runSftp(const QString &hostId, const QString &program) {
     // Without a terminal, so the askpass fails instead of asking in the one
     // Molo may have been started from.
     setsid();
-    return become(*host, QStringList{"-s", "-o", "NumberOfPasswordPrompts=1", "-o", "ConnectTimeout=20"}
+    return become(*host, (progress ? QStringList{"-v"} : QStringList())
+                             + QStringList{"-s", "-o", "NumberOfPasswordPrompts=1", "-o", "ConnectTimeout=20"}
                              + arguments(*host, Store::defaultDirectory(), runtimeDirectory()) + QStringList{"sftp"}, program);
 }

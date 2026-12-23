@@ -24,6 +24,7 @@
     "many": "Změnit i pro %Ln dalšího hosta se stejným přihlášením",
     "other": "Změnit i pro %Ln dalších hostů se stejným přihlášením"
   },
+  "Checking that it is the right server…": "Ověřuji totožnost serveru…",
   "Close": "Zavřít",
   "Close %Ln live terminals? Whatever is running in them ends.": {
     "one": "Zavřít %Ln připojený terminál? Co v něm běží, skončí.",
@@ -82,6 +83,10 @@
   "Leads to, as seen from the server": "Vede na (z pohledu serveru)",
   "Leads to, as seen from this computer": "Vede na (z pohledu tohoto počítače)",
   "Left out: %1 links or special files": "Vynechané odkazy a zvláštní soubory: %1",
+  "Logging in with a key…": "Přihlašuji se klíčem…",
+  "Logging in with a password…": "Přihlašuji se heslem…",
+  "Logging in…": "Přihlašuji se…",
+  "Looking the server up…": "Hledám server…",
   "Lost, connecting again…": "Spadlo, připojuji znovu…",
   "Move %1 to the trash?": "Přesunout %1 do koše?",
   "Move %Ln items to the trash?": {
@@ -106,7 +111,9 @@
   "Nobody has confirmed which way this one goes. Saving it settles that.": "Směr tohoto tunelu nikdo neověřil. Uložením ho potvrdíš.",
   "Nobody has confirmed which way this tunnel goes. It would open %1 on the server and lead it to %2 on this computer. Start it?": "Směr tohoto tunelu nikdo neověřil. Otevřel by %1 na serveru a vedl ho na %2 na tomto počítači. Spustit?",
   "Nobody has confirmed which way this tunnel goes. Start it from Molo's window.": "Směr tohoto tunelu nikdo neověřil. Spusť ho z okna Mola.",
+  "Open it in the browser once it is on": "Po zapnutí otevřít v prohlížeči",
   "Open the folder": "Otevřít složku",
+  "Opening…": "Otevírám…",
   "Opens on the server at": "Na serveru se otevře na",
   "Opens on the server, leads to this computer's side": "Otevře se na serveru, vede sem",
   "Opens on this computer at": "Na tomto počítači se otevře na",
@@ -120,6 +127,7 @@
   "Port %1 is used by another program": "Port %1 používá jiný program",
   "Port %1 is used by the tunnel %2": "Port %1 používá tunel %2",
   "Quit": "Ukončit",
+  "Reaching the server…": "Navazuji spojení…",
   "Read the folder again": "Načíst složku znovu",
   "Rename": "Přejmenovat",
   "Replace": "Nahradit",

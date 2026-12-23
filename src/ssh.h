@@ -16,7 +16,8 @@ namespace Ssh {
 QStringList arguments(const Host &host, const QString &dataDirectory, const QString &controlDirectory);
 
 // The same for a tunnel, which logs in on its own.
-QStringList tunnelArguments(const Tunnel &tunnel, const Host &host, const QString &dataDirectory);
+// It calls program back once it is on.
+QStringList tunnelArguments(const Tunnel &tunnel, const Host &host, const QString &dataDirectory, const QString &program);
 
 // For sockets, logs and markers. Only this user can enter it: whoever reaches
 // a shared connection's socket is logged in.
@@ -40,12 +41,15 @@ bool echoes(const QString &prompt);
 
 // `molo connect <id>`: becomes ssh, with Molo itself as its askpass. Returns
 // only when that fails.
-int connect(const QString &hostId, const QString &program);
+// With progress, it also says how far it is, as titles of the terminal:
+// "molo:" and a phase of SshTalk's, or "molo:says" before anything to read.
+int connect(const QString &hostId, const QString &program, bool progress = false);
 // `molo tunnel run <id>`: the same, for a tunnel.
 int runTunnel(const QString &tunnelId, const QString &program);
 // `molo sftp <id>`: speaks SFTP on stdin and stdout, over the connection the
 // host's terminals share. It asks nothing, having nobody to ask.
-int runSftp(const QString &hostId, const QString &program);
+// With progress, stderr also has what ssh -v says, for SshTalk.
+int runSftp(const QString &hostId, const QString &program, bool progress = false);
 
 // ssh runs Molo with the question as its argument and reads the answer from
 // stdout. The keyring answers the first password question; anything else, or a

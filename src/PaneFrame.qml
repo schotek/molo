@@ -55,6 +55,7 @@ Item {
         id: terminalComponent
         TerminalPane {
             hostId: frame.entry.host
+            hostName: frame.shell.hostName(frame.entry.host, frame.entry.name)
             onEntered: workspace.focusPane(frame.entry.id)
             onEnded: if (hasKeyboard) reconnectButton.forceActiveFocus()
         }
