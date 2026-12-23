@@ -117,6 +117,8 @@ files. A server that is new wants a terminal in Molo first.
 `plugin/schotek.molo` is an Omarchy bar widget: how many tunnels are on, and a
 panel that searches hosts and tunnels, connects and switches.
 
+![The panel under the widget](docs/widget.png)
+
     ln -s "$PWD/plugin/schotek.molo" ~/.config/omarchy/plugins/
     omarchy bar put schotek.molo --section centerEnd --index 0
 
