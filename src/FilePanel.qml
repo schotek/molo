@@ -61,6 +61,12 @@ FocusScope {
         if (ready && entry && entry.usable)
             shell.askName(qsTr("Rename"), entry.name, qsTr("Rename"), name => folder.rename(entry.name, name))
     }
+    // A file only: a folder is looked at by opening it.
+    readonly property bool viewable: ready && current !== null && current.usable && !current.folder
+    function view() {
+        if (viewable)
+            folder.view(current.name)
+    }
     function remove() {
         const names = picked
         if (ready && names.length > 0)
@@ -198,6 +204,7 @@ FocusScope {
                 case Qt.Key_PageDown: list.currentIndex = Math.min(list.count - 1, list.currentIndex + 10); break
                 case Qt.Key_PageUp: list.currentIndex = Math.max(0, list.currentIndex - 10); break
                 case Qt.Key_F2: panel.rename(); break
+                case Qt.Key_F3: panel.view(); break
                 case Qt.Key_F5: panel.copyRequested(); break
                 case Qt.Key_F7: panel.makeFolder(); break
                 case Qt.Key_F8:

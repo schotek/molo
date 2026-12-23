@@ -25,6 +25,7 @@ public:
     using Folder::Folder;
     static void registerType();
 
+    void view(const QString &name) override;
     Q_INVOKABLE QList<QUrl> urls(const QStringList &names) const;
 
 protected:

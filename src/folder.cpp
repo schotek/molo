@@ -2,6 +2,8 @@
 
 #include <QCollator>
 #include <QDateTime>
+#include <QFileInfo>
+#include <QStandardPaths>
 #include <algorithm>
 
 #include "sftp.h"
@@ -35,6 +37,37 @@ void FileThread::post(QObject *owner, const Open &open, const Work &work, const 
             error = m_files->error.isEmpty() ? QStringLiteral("?") : m_files->error;
         QMetaObject::invokeMethod(owner, [done, error] { done(error); }, Qt::QueuedConnection);
     }, Qt::QueuedConnection);
+}
+
+Folder::~Folder() {
+    // Its end is no news any more.
+    if (m_view)
+        m_view->disconnect(this);
+}
+
+bool Folder::canView() {
+    const bool can = !QStandardPaths::findExecutable(viewer).isEmpty();
+    setError(can ? QString() : tr("Viewing files needs Folio, Omarchy's file manager."));
+    return can;
+}
+
+void Folder::show(const QString &file) {
+    if (m_view)
+        m_view->disconnect(this);
+    m_view = std::make_unique<QProcess>();
+    m_view->setStandardInputFile(QProcess::nullDevice());
+    m_view->setStandardOutputFile(QProcess::nullDevice());
+    m_view->setStandardErrorFile(QProcess::nullDevice());
+    connect(m_view.get(), &QProcess::errorOccurred, this, [this] { setError(tr("The preview ended unexpectedly.")); });
+    connect(m_view.get(), &QProcess::finished, this, [this](int code, QProcess::ExitStatus how) {
+        if (how == QProcess::NormalExit && code != 0)
+            setError(tr("The preview ended unexpectedly."));
+    });
+    // The arrows walk the folder there, in the order it has here.
+    QStringList arguments{"preview", "--folders-first"};
+    if (QFileInfo(file).fileName().startsWith('.'))
+        arguments << "--hidden";
+    m_view->start(viewer, arguments << file);
 }
 
 void Folder::setError(const QString &error) {

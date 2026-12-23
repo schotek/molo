@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QElapsedTimer>
+#include <QTemporaryDir>
 #include <QTimer>
 #include <QUrl>
 #include <functional>
@@ -40,6 +41,10 @@ public:
     // Into the open folder.
     Q_INVOKABLE void upload(const QList<QUrl> &files, bool replace);
     Q_INVOKABLE void download(const QStringList &names, const QString &folder, bool replace);
+    // Fetches a copy first, which lasts until the next one or until the files
+    // are closed. It is a transfer too, but one that goes before the others
+    // and is only shown when it takes a while.
+    void view(const QString &name) override;
     // Stops one that waits or runs, and puts away one that is over.
     Q_INVOKABLE void dismiss(int transfer);
 
@@ -63,6 +68,8 @@ private:
         double speed = 0;
         qint64 elapsed = 0;
         QString error;
+        // Where a copy to look at goes; none for the others.
+        std::shared_ptr<QTemporaryDir> view;
         std::function<bool(Sftp &, int *skipped, const Sftp::Progress &)> work;
     };
 
@@ -74,6 +81,7 @@ private:
 
     QString m_program;
     QString m_host;
+    std::shared_ptr<QTemporaryDir> m_viewed;
     QList<Transfer> m_transfers;
     KeyedModel m_transferModel;
     int m_nextTransfer = 1;

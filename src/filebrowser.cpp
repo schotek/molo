@@ -96,6 +96,39 @@ void FileBrowser::download(const QStringList &names, const QString &folder, bool
     next();
 }
 
+void FileBrowser::view(const QString &name) {
+    const Files::Entry *entry = find(name);
+    if (!entry || entry->directory || entry->leadsToDirectory || !canView())
+        return;
+    // Only the last one asked for is worth waiting for.
+    QList<int> before;
+    for (const Transfer &t : std::as_const(m_transfers))
+        if (t.view && (t.state == "waiting" || t.state == "running"))
+            before << t.id;
+    for (int id : before)
+        dismiss(id);
+
+    Transfer transfer;
+    transfer.id = m_nextTransfer++;
+    transfer.name = name;
+    // Readable by nobody else, and gone with the last one who knows of it.
+    transfer.view = std::make_shared<QTemporaryDir>(QDir::temp().filePath("molo-view-XXXXXX"));
+    if (!transfer.view->isValid()) {
+        setError(transfer.view->errorString());
+        return;
+    }
+    const QByteArray remote = Sftp::join(rawPath(), entry->name);
+    const QString local = transfer.view->filePath(name);
+    transfer.work = [=](Sftp &sftp, int *skipped, const Sftp::Progress &progress) {
+        // Changes to a copy would be lost, so it takes none.
+        return sftp.download(remote, false, local, false, skipped, progress) && QFile::setPermissions(local, QFile::ReadOwner);
+    };
+    const auto first = std::find_if(m_transfers.begin(), m_transfers.end(), [](const Transfer &t) { return t.state == "waiting"; });
+    m_transfers.insert(first, transfer);
+    showTransfers();
+    next();
+}
+
 FileBrowser::Transfer *FileBrowser::transfer(int id) {
     for (Transfer &transfer : m_transfers)
         if (transfer.id == id)
@@ -105,13 +138,16 @@ FileBrowser::Transfer *FileBrowser::transfer(int id) {
 
 bool FileBrowser::transferring() const {
     return std::any_of(m_transfers.begin(), m_transfers.end(),
-                       [](const Transfer &t) { return t.state == "running" || t.state == "waiting"; });
+                       [](const Transfer &t) { return !t.view && (t.state == "running" || t.state == "waiting"); });
 }
 
 void FileBrowser::showTransfers() {
     QList<QVariantMap> rows;
     int running = -1;
     for (const Transfer &t : std::as_const(m_transfers)) {
+        // A small file is there before one could read about it.
+        if (t.view && t.state == "running" && m_clock.elapsed() < 400)
+            continue;
         if (t.state == "running")
             running = int(rows.size());
         const qint64 rest = t.status.total - t.status.done;
@@ -177,6 +213,16 @@ void FileBrowser::next() {
             t->speed = t->elapsed > 0 ? double(t->status.done) * 1000 / double(t->elapsed) : 0;
             t->state = error.isEmpty() ? "done" : m_moving.cancel ? "stopped" : "failed";
             t->error = !error.isEmpty() ? error : *skipped > 0 ? tr("Left out: %1 links or special files").arg(*skipped) : QString();
+            if (t->view && t->state != "failed") {
+                if (t->state == "done") {
+                    m_viewed = t->view;
+                    show(m_viewed->filePath(t->name));
+                }
+                m_transfers.removeIf([id](const Transfer &transfer) { return transfer.id == id; });
+                showTransfers();
+                next();
+                return;
+            }
             // What failed, was stopped or left something out waits to be read.
             if (t->state == "done" && t->error.isEmpty())
                 QTimer::singleShot(doneStays, this, [this, id] { dismiss(id); });
@@ -185,7 +231,7 @@ void FileBrowser::next() {
             showTransfers();
             if (up)
                 touched(where);
-            else
+            else if (!where.isEmpty())
                 emit downloaded(where);
         }
         next();

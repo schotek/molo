@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QObject>
+#include <QProcess>
 #include <QThread>
 #include <QVariantList>
 #include <atomic>
@@ -49,6 +50,9 @@ class Folder : public QObject {
 
 public:
     using QObject::QObject;
+    ~Folder() override;
+    // Omarchy's file manager, whose preview Space opens there.
+    static inline QString viewer = "folio";
 
     QString path() const { return QString::fromUtf8(m_path); }
     QVariantList entries() const { return m_shown; }
@@ -67,6 +71,8 @@ public:
     Q_INVOKABLE void makeFolder(const QString &name);
     Q_INVOKABLE void rename(const QString &from, const QString &to);
     Q_INVOKABLE void remove(const QStringList &names);
+    // Shows a file in the preview of the desktop's file manager.
+    Q_INVOKABLE virtual void view(const QString &name) = 0;
     // Those of the names that are taken here.
     Q_INVOKABLE QStringList taken(const QStringList &names) const;
 
@@ -85,12 +91,16 @@ protected:
     const Files::Entry *find(const QString &name) const;
     const QByteArray &rawPath() const { return m_path; }
     void setPhase(const QString &phase);
+    void setError(const QString &error);
+    // Whether there is a preview to show things in; says so if there isn't.
+    bool canView();
+    // Opens the preview of a file on this computer, in place of the last one.
+    void show(const QString &file);
 
 private:
     void read(const std::function<bool(Files &, QByteArray *path)> &where, const QString &select);
     // Changes something in the open folder, and reads it again.
     void change(const FileThread::Work &work, const QString &select);
-    void setError(const QString &error);
     void setBusy(int by);
 
     QByteArray m_path;
@@ -101,5 +111,6 @@ private:
     QByteArray m_stale;
     QString m_error;
     QString m_phase;
+    std::unique_ptr<QProcess> m_view;
     FileThread m_thread;
 };

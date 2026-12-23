@@ -77,6 +77,11 @@ QByteArray LocalFolder::first() const {
     return QFileInfo(downloads).isDir() ? downloads.toUtf8() : QByteArray(".");
 }
 
+void LocalFolder::view(const QString &name) {
+    if (find(name) && canView())
+        show(QDir(path()).filePath(name));
+}
+
 QList<QUrl> LocalFolder::urls(const QStringList &names) const {
     QList<QUrl> urls;
     for (const QString &name : names)

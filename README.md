@@ -113,12 +113,16 @@ server that is new, or that asks for a code, wants a terminal first.
 | / | Type a path |
 | Space, Insert, Ctrl+click | Pick out, for more files at once |
 | F2 | Rename |
+| F3 | View the file, in the same preview that Space opens in Omarchy's file manager |
 | F5 | Copy to the folder open in the other panel |
 | F7 | New folder |
 | F8, Delete | Delete: to the trash on this computer, for good on the server |
 | Ctrl+R | Read the folder again |
 
 ![The file manager: this computer on the left, the server on the right](docs/files.png)
+
+To view a file of the server, Molo fetches a copy into a temporary folder that only you can
+read. The copy can't be written to, and is gone once you view another file or close the files.
 
 Under the panels, each transfer shows how much is done, how fast it goes, how
 long is left and, for a folder, which file it is at. Afterwards it says how long

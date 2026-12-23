@@ -1311,6 +1311,7 @@ ApplicationWindow {
                     { keys: "/", action: qsTr("Type a path") },
                     { keys: "Space, Insert", action: qsTr("Pick out, for more files at once") },
                     { keys: "F2", action: qsTr("Rename") },
+                    { keys: "F3", action: qsTr("View the file") },
                     { keys: "F5", action: qsTr("Copy to the other panel") },
                     { keys: "F7", action: qsTr("New folder") },
                     { keys: "F8, Delete", action: qsTr("Delete") },

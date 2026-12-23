@@ -291,6 +291,7 @@ FocusScope {
             Repeater {
                 model: [
                     { name: "rename", key: "F2", text: qsTr("Rename"), can: pane.side.ready && pane.side.current !== null && pane.side.current.usable, run: () => pane.side.rename() },
+                    { name: "view", key: "F3", text: qsTr("View"), can: pane.side.viewable, run: () => pane.side.view() },
                     { name: "copy", key: "F5", text: pane.onRemote ? qsTr("Copy to this computer") : qsTr("Copy to the server"), can: pane.canCopy, run: () => pane.copy() },
                     { name: "newFolder", key: "F7", text: qsTr("New folder"), can: pane.side.ready, run: () => pane.side.makeFolder() },
                     { name: "delete", key: "F8", text: qsTr("Delete"), can: pane.side.ready && pane.side.picked.length > 0, run: () => pane.side.remove() }

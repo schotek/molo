@@ -2217,6 +2217,49 @@ private slots:
 
         QTRY_VERIFY(!item(window->contentItem(), "transfer-2") && !item(window->contentItem(), "transfer-3"));
         QVERIFY(item(window->contentItem(), "transfer-1"));
+        // F3 has the desktop's preview show a file: one of the server as a copy
+        // that nobody else can read, and that goes when the next one comes.
+        {
+            const QString viewer = dir.path() + "/viewer", seen = dir.path() + "/seen";
+            QVERIFY(write(viewer, "#!/bin/bash\n{ echo \"$*\"; stat -c '%a' \"${@: -1}\"; stat -c '%a' \"$(dirname \"${@: -1}\")\"; cat \"${@: -1}\"; } > '" + seen.toUtf8() + ".new'\n"
+                                  "mv '" + seen.toUtf8() + ".new' '" + seen.toUtf8() + "'\nexec sleep 60\n"));
+            QVERIFY(QFile::setPermissions(viewer, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+            const auto usual = std::exchange(Folder::viewer, dir.path() + "/none");
+            auto *problem = item(thereSide, "filesError");
+            QTest::keyClick(window, Qt::Key_Tab);
+            QTRY_VERIFY(right->hasActiveFocus());
+            QTest::keyClick(window, Qt::Key_End);
+            QTest::keyClick(window, Qt::Key_F3);
+            QTRY_VERIFY(text(problem).contains("Folio"));
+            Folder::viewer = viewer;
+            QTest::keyClick(window, Qt::Key_F3);
+            QTRY_VERIFY(QFileInfo::exists(seen));
+            QVERIFY(text(problem).isEmpty());
+            const QStringList told = QString::fromUtf8(contents(seen)).split('\n');
+            QCOMPARE(told.mid(1), QStringList({"400", "700", "from here"}));
+            const QString copy = told[0].section(' ', 2);
+            QVERIFY2(copy.endsWith("/sent #1") && !copy.startsWith(files) && QFileInfo::exists(copy), qPrintable(told[0]));
+            QVERIFY(QFile::remove(seen));
+            QTest::keyClick(window, Qt::Key_Up);
+            QTest::keyClick(window, Qt::Key_F3);
+            QTRY_VERIFY(QFileInfo::exists(seen));
+            QVERIFY(contents(seen).endsWith("changed"));
+            QVERIFY(!QFileInfo::exists(copy));
+            // A folder is no file, and one of this computer is shown itself.
+            QVERIFY(QFile::remove(seen));
+            QTest::keyClick(window, Qt::Key_Home);
+            QTest::keyClick(window, Qt::Key_Down);
+            QTest::keyClick(window, Qt::Key_F3);
+            QTest::keyClick(window, Qt::Key_Tab);
+            QTRY_VERIFY(left->hasActiveFocus());
+            QTest::keyClick(window, Qt::Key_End);
+            QTest::keyClick(window, Qt::Key_F3);
+            QTRY_VERIFY(QFileInfo::exists(seen));
+            QVERIFY2(contents(seen).startsWith("preview --folders-first " + mine.toUtf8() + "/sent #1\n"), contents(seen).constData());
+            // None of it is a transfer to read about.
+            QVERIFY(!item(window->contentItem(), "transfer-4"));
+            Folder::viewer = usual;
+        }
         // Rename here; there make a folder and delete it.
         auto *naming = window->findChild<QObject *>("nameDialog");
         QVERIFY(naming);
