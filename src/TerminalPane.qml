@@ -8,8 +8,11 @@ Rectangle {
 
     required property string hostId
     property alias running: session.alive
+    readonly property bool hasKeyboard: terminal.activeFocus
 
     signal ended()
+    // The keyboard arrived here, by a click or otherwise.
+    signal entered()
 
     color: theme.background
 
@@ -25,6 +28,7 @@ Rectangle {
         font.family: "monospace"
         font.pointSize: 10
         colorScheme: terminalColors.scheme
+        onActiveFocusChanged: if (activeFocus) pane.entered()
         // Terminals read left to right in every language.
         LayoutMirroring.enabled: false
 
@@ -42,7 +46,13 @@ Rectangle {
         Component.onCompleted: {
             session.alive = true
             session.startShellProgram()
-            forceActiveFocus()
+        }
+
+        // Only watches, so the press still reaches the terminal to select text.
+        TapHandler {
+            acceptedButtons: Qt.AllButtons
+            gesturePolicy: TapHandler.DragThreshold
+            onPressedChanged: if (pressed) terminal.forceActiveFocus()
         }
 
         // Where the view is in the scrollback, once there is some.

@@ -39,3 +39,11 @@ QString Secrets::lookup(const QString &identity, QString *error) {
     secret_password_free(found);
     return password;
 }
+
+bool Secrets::clear(const QString &identity, QString *error) {
+    GError *failure = nullptr;
+    secret_password_clear_sync(schema(), nullptr, &failure, "identity", identity.toUtf8().constData(), nullptr);
+    const bool ok = !failure;
+    take(failure, error);
+    return ok;
+}

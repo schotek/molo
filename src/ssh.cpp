@@ -18,14 +18,15 @@ namespace {
 
 constexpr auto askpassVariable = "MOLO_ASKPASS_IDENTITY";
 
+// Only this user can enter it: whoever reaches a shared connection's socket
+// is logged in.
+QString runtimeDirectory() {
+    return QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation) + "/molo";
+}
+
 // Marks that the ssh with this process id has already been given the stored
 // password, so a refused one isn't sent again and again.
-QString triedFile(qint64 ssh) {
-    QString directory = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
-    if (directory.isEmpty())
-        directory = QDir::tempPath();
-    return directory + "/molo-tried-" + QString::number(ssh);
-}
+QString triedFile(qint64 ssh) { return runtimeDirectory() + "/tried-" + QString::number(ssh); }
 
 // ssh splits the option at spaces unless a path is quoted.
 QString quoted(const QString &path) { return '"' + path + '"'; }
@@ -71,13 +72,16 @@ int askInTerminal(const QString &prompt) {
 
 } // namespace
 
-QStringList Ssh::arguments(const Host &host, const QString &dataDirectory) {
+QStringList Ssh::arguments(const Host &host, const QString &dataDirectory, const QString &controlDirectory) {
     QStringList arguments{"-p", QString::number(host.port)};
     if (!host.username.isEmpty())
         arguments << "-l" << host.username;
     arguments << "-o" << "UserKnownHostsFile=" + quoted(dataDirectory + "/known_hosts") + ' '
                              + quoted(QDir::homePath() + "/.ssh/known_hosts")
-              << "-o" << "ServerAliveInterval=30"
+              << "-o" << "ServerAliveInterval=15"
+              << "-o" << "ControlMaster=auto"
+              << "-o" << "ControlPath=" + quoted(controlDirectory + "/%C")
+              << "-o" << "ControlPersist=60"
               // An address that starts with a dash is never an option.
               << "--" << host.address;
     return arguments;
@@ -107,6 +111,13 @@ int Ssh::connect(const QString &hostId, const QString &program) {
         return 1;
     }
 
+    const QString runtime = runtimeDirectory();
+    if (!QDir().mkpath(runtime)
+        || !QFile::setPermissions(runtime, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner)) {
+        fprintf(stderr, "molo: cannot create %s\n", qPrintable(runtime));
+        return 1;
+    }
+
     qputenv("TERM", "xterm-256color");
     qputenv("SSH_ASKPASS", QFile::encodeName(program));
     qputenv("SSH_ASKPASS_REQUIRE", "force");
@@ -116,7 +127,7 @@ int Ssh::connect(const QString &hostId, const QString &program) {
     QFile::remove(triedFile(getpid()));
 
     std::vector<QByteArray> bytes{"ssh"};
-    for (const QString &argument : arguments(*host, directory))
+    for (const QString &argument : arguments(*host, directory, runtimeDirectory()))
         bytes.push_back(argument.toLocal8Bit());
     std::vector<char *> argv;
     for (QByteArray &argument : bytes)

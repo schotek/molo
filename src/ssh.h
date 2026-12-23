@@ -9,7 +9,11 @@ namespace Ssh {
 
 // Arguments for the system ssh. Server keys Molo learns go into its own
 // known_hosts; the user's file is read too, but never written.
-QStringList arguments(const Host &host, const QString &dataDirectory);
+//
+// Terminals of one host share a connection, so only the first one logs in.
+// ssh keeps it in the background, in controlDirectory, for a minute after the
+// last one closes; which terminal opened it doesn't matter.
+QStringList arguments(const Host &host, const QString &dataDirectory, const QString &controlDirectory);
 
 // Whether ssh is asking for the account's password, rather than for a one-time
 // code, a key's passphrase, or whether to trust a new server.

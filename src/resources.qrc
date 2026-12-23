@@ -2,6 +2,8 @@
     <qresource prefix="/">
         <file alias="Main.qml">Main.qml</file>
         <file alias="AccentButton.qml">AccentButton.qml</file>
+        <file alias="HostDialog.qml">HostDialog.qml</file>
+        <file alias="PaneFrame.qml">PaneFrame.qml</file>
         <file alias="TerminalPane.qml">TerminalPane.qml</file>
         <file alias="molo.svg">../share/molo.svg</file>
         <file alias="i18n/en.json">i18n/en.json</file>

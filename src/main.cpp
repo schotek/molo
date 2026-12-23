@@ -15,6 +15,7 @@
 #include "terminalcolors.h"
 #include "theme.h"
 #include "translator.h"
+#include "workspace.h"
 
 int main(int argc, char *argv[]) {
     if (const int code = runCommand(argc, argv); code >= 0)
@@ -39,6 +40,8 @@ int main(int argc, char *argv[]) {
 
     Theme theme;
     Backend backend;
+    Workspace workspace;
+    Workspace::registerType();
     // Outlives the engine, whose bindings read it to the end.
     TerminalColors terminalColors(&theme);
 
@@ -47,6 +50,7 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("translator", &translator);
     engine.rootContext()->setContextProperty("theme", &theme);
     engine.rootContext()->setContextProperty("backend", &backend);
+    engine.rootContext()->setContextProperty("workspace", &workspace);
     terminalColors.attach(&engine);
     engine.rootContext()->setContextProperty("terminalColors", &terminalColors);
     engine.load(QUrl("qrc:/Main.qml"));

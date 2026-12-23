@@ -1,3 +1,4 @@
+#include <QClipboard>
 #include <QDir>
 #include <QFile>
 #include <QJsonDocument>
@@ -20,6 +21,7 @@
 #include "terminalcolors.h"
 #include "theme.h"
 #include "translator.h"
+#include "workspace.h"
 
 namespace {
 
@@ -163,6 +165,39 @@ QMap<QString, bool> translatables(const QString &folder, QStringList *problems) 
         }
     }
     return found;
+}
+
+// A keyring that is a map, and can refuse.
+struct FakeKeyring {
+    QMap<QString, QString> passwords;
+    bool refuses = false;
+
+    Keyring keyring() {
+        return {[this](const QString &identity, const QString &, const QString &password, QString *error) {
+                    if (refuses) {
+                        *error = "locked";
+                        return false;
+                    }
+                    passwords[identity] = password;
+                    return true;
+                },
+                [this](const QString &identity, QString *) {
+                    passwords.remove(identity);
+                    return true;
+                }};
+    }
+};
+
+// The area of a terminal, as x y width height in percent.
+QString areaOf(Workspace &workspace, int pane) {
+    auto *model = workspace.panes();
+    for (int row = 0; row < model->rowCount(); ++row) {
+        const QVariantMap entry = model->index(row, 0).data(Qt::UserRole).toMap();
+        if (entry["id"].toInt() == pane)
+            return QStringLiteral("%1 %2 %3 %4").arg(qRound(entry["x"].toDouble() * 100)).arg(qRound(entry["y"].toDouble() * 100))
+                .arg(qRound(entry["width"].toDouble() * 100)).arg(qRound(entry["height"].toDouble() * 100));
+    }
+    return "none";
 }
 
 } // namespace
@@ -442,7 +477,7 @@ private slots:
     }
 
     void anAddressIsNeverAnOption() {
-        const QStringList arguments = Ssh::arguments(Host{"1", "", "-oProxyCommand=x", 22, "", ""}, "/data");
+        const QStringList arguments = Ssh::arguments(Host{"1", "", "-oProxyCommand=x", 22, "", ""}, "/data", "/run");
         QCOMPARE(arguments.mid(arguments.size() - 2), QStringList({"--", "-oProxyCommand=x"}));
         QVERIFY(!arguments.contains("-l"));
     }
@@ -466,14 +501,174 @@ private slots:
         QCOMPARE(backend.hostCount(), 2);
     }
 
-    void windowConnectsAndHangsUp() {
+    void splitsShareTheSpace() {
+        Workspace workspace;
+        workspace.openTab("1", "one");
+        const int left = workspace.focusedPane();
+        workspace.split("2", "two", true);
+        const int right = workspace.focusedPane();
+        workspace.split("3", "three", false);
+        const int low = workspace.focusedPane();
+        QCOMPARE(areaOf(workspace, left), QString("0 0 50 100"));
+        QCOMPARE(areaOf(workspace, right), QString("50 0 50 50"));
+        QCOMPARE(areaOf(workspace, low), QString("50 50 50 50"));
+
+        workspace.moveFocus(Workspace::Left);
+        QCOMPARE(workspace.focusedPane(), left);
+        workspace.moveFocus(Workspace::Left);
+        QCOMPARE(workspace.focusedPane(), left);
+        workspace.moveFocus(Workspace::Right);
+        QCOMPARE(workspace.focusedPane(), right);
+        workspace.moveFocus(Workspace::Down);
+        QCOMPARE(workspace.focusedPane(), low);
+        workspace.moveFocus(Workspace::Up);
+        QCOMPARE(workspace.focusedPane(), right);
+
+        const int divider = workspace.dividers()->index(0, 0).data(Qt::UserRole).toMap()["id"].toInt();
+        workspace.setRatio(divider, 0.3);
+        QCOMPARE(areaOf(workspace, left), QString("0 0 30 100"));
+        QCOMPARE(areaOf(workspace, low), QString("30 50 70 50"));
+        // Neither half can be dragged away.
+        workspace.setRatio(divider, -1);
+        QCOMPARE(areaOf(workspace, left), QString("0 0 10 100"));
+
+        // What is left takes the space, and the keyboard.
+        workspace.closePane(right);
+        QCOMPARE(areaOf(workspace, low), QString("10 0 90 100"));
+        QCOMPARE(workspace.focusedPane(), low);
+        workspace.closePane(left);
+        QCOMPARE(areaOf(workspace, low), QString("0 0 100 100"));
+        QCOMPARE(workspace.dividers()->rowCount(), 0);
+        workspace.closePane(low);
+        QCOMPARE(workspace.focusedPane(), 0);
+        QVERIFY(workspace.tabs().isEmpty());
+    }
+
+    void tabsOpenCloseAndStep() {
+        Workspace workspace;
+        workspace.show("1", "one");
+        workspace.show("2", "two");
+        workspace.split("3", "three", true);
+        QCOMPARE(workspace.tabs().size(), 2);
+        // A host that is open comes to the front instead of opening again.
+        workspace.show("2", "two");
+        QCOMPARE(workspace.focusedHost(), QString("2"));
+        workspace.show("1", "one");
+        QCOMPARE(workspace.currentTab(), 0);
+        QCOMPARE(workspace.tabs().size(), 2);
+        workspace.stepTab(-1);
+        QCOMPARE(workspace.currentTab(), 1);
+        workspace.stepTab(1);
+        QCOMPARE(workspace.currentTab(), 0);
+
+        QCOMPARE(workspace.liveIn(1), 2);
+        workspace.setLive(workspace.focusedPane(), false);
+        QCOMPARE(workspace.liveCount(), 2);
+        QVERIFY(!workspace.liveHosts().contains("1"));
+
+        // The tab in front stays in front when one before it closes.
+        workspace.setCurrentTab(1);
+        workspace.closeTab(0);
+        QCOMPARE(workspace.currentTab(), 0);
+        QCOMPARE(workspace.focusedHost(), QString("2"));
+        workspace.closeTab(0);
+        QCOMPARE(workspace.currentTab(), -1);
+        QCOMPARE(workspace.panes()->rowCount(), 0);
+        QCOMPARE(workspace.liveCount(), 0);
+    }
+
+    void hostsAreAddedChangedAndRemoved() {
+        QTemporaryDir dir;
+        FakeKeyring keys;
+        keys.passwords["shared"] = "old";
+        Store store;
+        store.hosts << Host{"1", "a", "10.0.0.1", 22, "root", "shared"} << Host{"2", "b", "10.0.0.2", 22, "root", "shared"}
+                    << Host{"3", "c", "10.0.0.3", 22, "root", "shared"};
+        store.tunnels << Tunnel{"t", "db", "1", false, "127.0.0.1", 9000, "localhost", 5432, false};
+        QString error;
+        QVERIFY(store.save(dir.path(), &error));
+        Backend backend(dir.path(), "true", keys.keyring());
+        QSignalSpy saved(&backend, &Backend::hostSaved), removed(&backend, &Backend::hostRemoved), failed(&backend, &Backend::failed);
+        auto identity = [&](const QString &id) {
+            Store now;
+            QString ignored;
+            Store::load(dir.path(), &now, &ignored);
+            return now.host(id) ? now.host(id)->identity : QString("no host");
+        };
+
+        QCOMPARE(backend.host("1")["sharedWith"].toInt(), 2);
+        QCOMPARE(backend.host("1")["tunnels"].toInt(), 1);
+
+        // Without a password only the details change.
+        backend.saveHost({{"id", "1"}, {"label", "renamed"}, {"address", " 10.0.0.9 "}, {"port", "2222"}, {"username", "jan"}}, "", false);
+        QTRY_COMPARE(saved.size(), 1);
+        QCOMPARE(backend.names()["1"].toString(), QString("renamed"));
+        QCOMPARE(backend.host("1")["address"].toString(), QString("10.0.0.9"));
+        QCOMPARE(identity("1"), QString("shared"));
+        QCOMPARE(keys.passwords, (QMap<QString, QString>{{"shared", "old"}}));
+
+        // A new password leaves the hosts that shared the old one alone...
+        const QVariantMap first{{"id", "1"}, {"address", "10.0.0.9"}, {"port", "22"}, {"username", "jan"}};
+        backend.saveHost(first, "mine", false);
+        QTRY_COMPARE(saved.size(), 2);
+        QVERIFY(identity("1") != "shared");
+        QCOMPARE(keys.passwords["shared"], QString("old"));
+        QCOMPARE(keys.passwords[identity("1")], QString("mine"));
+        // ...unless they were meant too.
+        backend.saveHost({{"id", "2"}, {"address", "10.0.0.2"}, {"port", "22"}, {"username", "root"}}, "ours", true);
+        QTRY_COMPARE(saved.size(), 3);
+        QCOMPARE(identity("2"), QString("shared"));
+        QCOMPARE(keys.passwords["shared"], QString("ours"));
+
+        // A new host.
+        backend.saveHost({{"id", ""}, {"label", "new"}, {"address", "10.0.0.4"}, {"port", "22"}, {"username", ""}}, "", false);
+        QTRY_COMPARE(saved.size(), 4);
+        QCOMPARE(backend.hostCount(), 4);
+
+        // What makes no sense, or can't be stored, changes nothing.
+        backend.saveHost({{"id", ""}, {"address", ""}, {"port", "22"}}, "", false);
+        backend.saveHost({{"id", ""}, {"address", "a b"}, {"port", "22"}}, "", false);
+        backend.saveHost({{"id", ""}, {"address", "a"}, {"port", "70000"}}, "", false);
+        backend.saveHost({{"id", ""}, {"address", "a"}, {"port", "22"}, {"username", "x y"}}, "", false);
+        QCOMPARE(failed.size(), 4);
+        keys.refuses = true;
+        backend.saveHost({{"id", ""}, {"address", "a"}, {"port", "22"}}, "secret", false);
+        QTRY_COMPARE(failed.size(), 5);
+        QCOMPARE(backend.hostCount(), 4);
+
+        // The password goes with the last host that uses it, not before.
+        backend.removeHost("2");
+        QTRY_COMPARE(removed.size(), 1);
+        QVERIFY(keys.passwords.contains("shared"));
+        backend.removeHost("3");
+        QTRY_COMPARE(removed.size(), 2);
+        QVERIFY(!keys.passwords.contains("shared"));
+        backend.removeHost("1");
+        QTRY_COMPARE(removed.size(), 3);
+        QVERIFY(keys.passwords.isEmpty());
+        Store last;
+        QVERIFY(Store::load(dir.path(), &last, &error));
+        QCOMPARE(last.hosts.size(), 1);
+        QVERIFY(last.tunnels.isEmpty());
+
+        // A damaged file is never written over.
+        QVERIFY(write(Store::file(dir.path()), "{ broken"));
+        backend.saveHost({{"id", ""}, {"address", "a"}, {"port", "22"}}, "", false);
+        QTRY_COMPARE(failed.size(), 6);
+        QFile file(Store::file(dir.path()));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), QByteArray("{ broken"));
+    }
+
+    void windowDoesItsJob() {
         // A temp language and theme, so the test never depends on the desktop's.
         QTemporaryDir dir;
         const QString log = dir.path() + "/log";
         const QString program = dir.path() + "/molo";
-        // Stands in for `molo connect <id>`: stays until it is typed at or hung up.
-        QVERIFY(write(program, "#!/bin/bash\ntrap 'echo hup >> \"" + log.toUtf8() + "\"; exit' HUP\necho \"$*\" >> '" + log.toUtf8()
-                                   + "'\nread -r line\necho \"typed $line\" >> '" + log.toUtf8() + "'\n"));
+        // Stands in for `molo connect <id>`: logs what is typed until "bye",
+        // or until it is hung up.
+        QVERIFY(write(program, "#!/bin/bash\nlog='" + log.toUtf8() + "'\ntrap 'echo \"hup $2\" >> \"$log\"; exit' HUP\necho \"$*\" >> \"$log\"\n"
+                               "echo READY-$2\nwhile read -r line; do echo \"$2 typed $line\" >> \"$log\"; [ \"$line\" = bye ] && exit; done\n"));
         QVERIFY(QFile::setPermissions(program, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
         auto logged = [&] { QFile f(log); return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()) : QString(); };
         Store store;
@@ -486,7 +681,10 @@ private slots:
         QVERIFY(QDir().mkpath(dir.path() + "/theme"));
         QVERIFY(write(dir.path() + "/theme/colors.toml", "background = \"#102030\"\nforeground = \"#ffffff\"\n"));
         Theme theme(dir.path());
-        Backend backend(dir.path() + "/data", program);
+        FakeKeyring keys;
+        Backend backend(dir.path() + "/data", program, keys.keyring());
+        Workspace workspace;
+        Workspace::registerType();
 
         TerminalColors terminalColors(&theme);
         QQmlApplicationEngine engine;
@@ -495,11 +693,12 @@ private slots:
             for (const auto &error : errors)
                 warnings << error.toString();
         });
-        terminalColors.attach(&engine);
         engine.rootContext()->setContextProperty("translator", &translator);
         engine.rootContext()->setContextProperty("theme", &theme);
         engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("workspace", &workspace);
         engine.rootContext()->setContextProperty("terminalColors", &terminalColors);
+        terminalColors.attach(&engine);
         engine.load(QUrl("qrc:/Main.qml"));
         QVERIFY(!engine.rootObjects().isEmpty());
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
@@ -509,64 +708,176 @@ private slots:
         QVERIFY(QTest::qWaitForWindowActive(window));
         auto *confirm = window->findChild<QObject *>("confirm");
         auto *help = window->findChild<QObject *>("help");
+        auto *dialog = window->findChild<QObject *>("hostDialog");
+        auto *search = item(window->contentItem(), "search");
+        QVERIFY(confirm && help && dialog && search);
         const auto shift = Qt::ControlModifier | Qt::ShiftModifier;
+        auto type = [&](const char *text) { for (; *text; ++text) QTest::keyClick(window, *text); };
+        auto terminal = [&](int pane) {
+            auto *frame = item(window->contentItem(), "pane-" + QString::number(pane));
+            return frame ? item(frame, "terminal") : nullptr;
+        };
+        auto click = [&](QQuickItem *target) {
+            QTest::mouseClick(window, Qt::LeftButton, {}, target->mapToScene({target->width() / 2, target->height() / 2}).toPoint());
+        };
+        auto gone = [&](QObject *popup) { return !popup->property("visible").toBool(); };
 
         // Typing searches, Enter connects.
-        for (const char c : {'b', 'e', 't'})
-            QTest::keyClick(window, c);
+        type("bet");
         QCOMPARE(backend.hosts().size(), 1);
         QTest::keyClick(window, Qt::Key_Return);
         QTRY_VERIFY(logged().contains("connect 2\n"));
-        QVERIFY(window->property("connected").toBool());
-        auto *terminal = item(window->contentItem(), "terminal");
-        QVERIFY(terminal);
-        QTRY_VERIFY(terminal->hasActiveFocus());
+        QTRY_COMPARE(workspace.liveCount(), 1);
+        const int beta = workspace.focusedPane();
+        QTRY_VERIFY(terminal(beta) && terminal(beta)->hasActiveFocus());
 
         // The terminal wears the theme, and follows a switch while connected.
-        auto corner = [&] { return window->grabWindow().pixelColor(terminal->mapToScene({terminal->width() - 40, terminal->height() - 20}).toPoint()); };
+        auto corner = [&] {
+            auto *t = terminal(beta);
+            return window->grabWindow().pixelColor(t->mapToScene({t->width() - 40, t->height() - 20}).toPoint());
+        };
         QTRY_COMPARE(corner(), QColor("#102030"));
         QVERIFY(write(dir.path() + "/theme/colors.toml", "background = \"#eeddcc\"\nforeground = \"#000000\"\n"));
         QTRY_COMPARE(theme.background(), QColor("#eeddcc"));
         QTRY_COMPARE(corner(), QColor("#eeddcc"));
 
-        // The shortcuts work from inside the terminal.
+        // The mouse selects and Ctrl+Shift+C copies.
+        QTest::qWait(200);
+        const QPoint from = terminal(beta)->mapToScene({2, 8}).toPoint();
+        QTest::mousePress(window, Qt::LeftButton, {}, from);
+        QTest::mouseMove(window, from + QPoint(100, 0));
+        QTest::mouseMove(window, from + QPoint(200, 0));
+        QTest::mouseRelease(window, Qt::LeftButton, {}, from + QPoint(200, 0));
+        QTest::keyClick(window, Qt::Key_C, shift);
+        QTRY_VERIFY2(QGuiApplication::clipboard()->text().contains("EADY-2"), qPrintable(QGuiApplication::clipboard()->text()));
+
+        // A split runs the same host beside it, and leaves the first one be.
+        QTest::keyClick(window, Qt::Key_D, shift);
+        QTRY_COMPARE(logged().count("connect 2\n"), 2);
+        const int second = workspace.focusedPane();
+        QVERIFY(second != beta);
+        QTRY_VERIFY(terminal(second) && terminal(second)->hasActiveFocus());
+        QVERIFY(!logged().contains("hup"));
+        QTRY_VERIFY(terminal(beta)->width() < window->width() * 0.5);
+        // The keyboard follows the arrows and the mouse.
+        QTest::keyClick(window, Qt::Key_Left, shift);
+        QTRY_VERIFY(terminal(beta)->hasActiveFocus());
+        click(terminal(second));
+        QTRY_VERIFY(terminal(second)->hasActiveFocus());
+        QCOMPARE(workspace.focusedPane(), second);
+        // The divider drags.
+        auto *divider = item(window->contentItem(), "divider");
+        QVERIFY(divider);
+        const double before = terminal(beta)->width();
+        const QPoint grip = divider->mapToScene({divider->width() / 2, divider->height() / 2}).toPoint();
+        QTest::mousePress(window, Qt::LeftButton, {}, grip);
+        QTest::mouseMove(window, grip - QPoint(60, 0));
+        QTest::mouseMove(window, grip - QPoint(120, 0));
+        QTest::mouseRelease(window, Qt::LeftButton, {}, grip - QPoint(120, 0));
+        QTRY_VERIFY(terminal(beta)->width() < before - 80);
+
+        // Another host in another tab, and back, with everything still running.
+        QTest::keyClick(window, Qt::Key_F, shift);
+        QTRY_VERIFY(search->hasActiveFocus());
+        type("alp");
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(logged().contains("connect 1\n"));
+        QCOMPARE(workspace.tabs().size(), 2);
+        const int alpha = workspace.focusedPane();
+        QTRY_VERIFY(terminal(alpha) && terminal(alpha)->hasActiveFocus());
+        QTest::keyClick(window, Qt::Key_Tab, Qt::ControlModifier);
+        QCOMPARE(workspace.currentTab(), 0);
+        QTRY_VERIFY(terminal(second)->hasActiveFocus());
+        QVERIFY(!terminal(alpha)->isVisible());
+        QTest::keyClick(window, Qt::Key_Backtab, shift);
+        QCOMPARE(workspace.currentTab(), 1);
+        QTRY_VERIFY(terminal(alpha)->hasActiveFocus());
+        type("hi");
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(logged().contains("1 typed hi\n"));
+        QCOMPARE(workspace.liveCount(), 3);
+
+        // Help opens over the terminal and gives the keyboard back.
         QTest::keyClick(window, Qt::Key_H, shift);
         QTRY_VERIFY(help->property("opened").toBool());
         QTest::keyClick(window, Qt::Key_Escape);
-        QTRY_VERIFY(!help->property("visible").toBool());
-        QTRY_VERIFY(terminal->hasActiveFocus());
+        QTRY_VERIFY(gone(help));
+        QTRY_VERIFY(terminal(alpha)->hasActiveFocus());
 
-        // Closing asks first, and Escape keeps the connection.
+        // Closing the window asks first, and Escape keeps every connection.
         QTest::keyClick(window, Qt::Key_Q, shift);
         QTRY_VERIFY(confirm->property("opened").toBool());
+        QVERIFY(confirm->property("question").toString().contains("3"));
         QVERIFY(window->isVisible());
         QTest::keyClick(window, Qt::Key_Escape);
-        QTRY_VERIFY(!confirm->property("visible").toBool());
-        QVERIFY(window->property("connected").toBool());
+        QTRY_VERIFY(gone(confirm));
+        QCOMPARE(workspace.liveCount(), 3);
         QVERIFY(!logged().contains("hup"));
 
-        // What is typed reaches the program, and its end shows.
-        QTRY_VERIFY(terminal->hasActiveFocus());
-        for (const char c : {'h', 'i'})
-            QTest::keyClick(window, c);
+        // An end shows, and the same place connects again.
+        QTRY_VERIFY(terminal(alpha)->hasActiveFocus());
+        type("bye");
         QTest::keyClick(window, Qt::Key_Return);
-        QTRY_VERIFY(logged().contains("typed hi\n"));
-        QTRY_VERIFY(!window->property("connected").toBool());
-        QVERIFY(item(window->contentItem(), "ended")->isVisible());
+        QTRY_COMPARE(workspace.liveCount(), 2);
+        QVERIFY(item(item(window->contentItem(), "pane-" + QString::number(alpha)), "ended")->isVisible());
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_COMPARE(logged().count("connect 1\n"), 2);
+        QTRY_COMPARE(workspace.liveCount(), 3);
+        QTRY_VERIFY(terminal(alpha)->hasActiveFocus());
 
-        // Again, and this time hang up: the program is told.
-        QTest::keyClick(window, Qt::Key_R, shift);
-        QTRY_COMPARE(logged().count("connect 2\n"), 2);
+        // Closing one terminal hangs up that one only.
         QTest::keyClick(window, Qt::Key_W, shift);
         QTRY_VERIFY(confirm->property("opened").toBool());
         // The main button is drawn in the accent, not only labelled for it.
         auto *hangUp = item(window->contentItem(), "hangUp");
         QVERIFY(hangUp);
-        QTRY_COMPARE(window->grabWindow().pixelColor(hangUp->mapToScene({8, hangUp->height() / 2}).toPoint()), theme.accent());
+        // Blending the popup in can leave a channel one off.
+        auto drawn = [&] { return window->grabWindow().pixelColor(hangUp->mapToScene({8, hangUp->height() / 2}).toPoint()); };
+        QTRY_VERIFY(qAbs(drawn().red() - theme.accent().red()) < 4 && qAbs(drawn().green() - theme.accent().green()) < 4
+                    && qAbs(drawn().blue() - theme.accent().blue()) < 4);
         QTest::keyClick(window, Qt::Key_Return);
-        QTRY_VERIFY(!window->property("connected").toBool());
-        QTRY_VERIFY(logged().contains("hup"));
-        QTRY_VERIFY(window->property("current").isNull());
+        QTRY_VERIFY(logged().contains("hup 1\n"));
+        QVERIFY(!logged().contains("hup 2\n"));
+        QCOMPARE(workspace.tabs().size(), 1);
+        QTRY_VERIFY(gone(confirm));
+        QTRY_VERIFY(terminal(second)->hasActiveFocus());
+
+        // A new host, from the keyboard.
+        QTest::keyClick(window, Qt::Key_N, shift);
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        type("gamma");
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(!dialog->property("message").toString().isEmpty());
+        QTest::keyClick(window, Qt::Key_Tab);
+        type("10.0.0.3");
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(gone(dialog));
+        QCOMPARE(backend.hostCount(), 3);
+        QTRY_VERIFY(terminal(second)->hasActiveFocus());
+
+        // Renaming a connected host renames its tab; deleting asks.
+        QTest::keyClick(window, Qt::Key_F, shift);
+        QTRY_VERIFY(search->hasActiveFocus());
+        type("beta");
+        QTest::keyClick(window, Qt::Key_E, shift);
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        type("2");
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(gone(dialog));
+        QTRY_VERIFY(window->title().startsWith("beta2 "));
+        QTest::keyClick(window, Qt::Key_E, shift);
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        auto *remove = item(window->contentItem(), "deleteHost");
+        QVERIFY(remove);
+        click(remove);
+        QTRY_VERIFY(confirm->property("opened").toBool());
+        QCOMPARE(backend.hostCount(), 3);
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_COMPARE(backend.hostCount(), 2);
+        QTRY_VERIFY(gone(dialog) && gone(confirm));
+        // Its terminals run on, under the name they were opened with.
+        QCOMPARE(workspace.liveCount(), 2);
+        QVERIFY(window->title().startsWith("beta "));
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);

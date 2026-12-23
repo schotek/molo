@@ -4,10 +4,21 @@
 #include <QObject>
 #include <QTimer>
 #include <QVariantList>
+#include <functional>
 
 #include "store.h"
 
-// The host list the window shows, and what it runs to connect to one.
+class QThread;
+
+// Where passwords go. Tests put a map here instead of the real keyring.
+struct Keyring {
+    std::function<bool(const QString &identity, const QString &label, const QString &password, QString *error)> store;
+    std::function<bool(const QString &identity, QString *error)> clear;
+
+    static Keyring desktop();
+};
+
+// The host list the window shows and edits, and what it runs to connect.
 class Backend : public QObject {
     Q_OBJECT
     Q_PROPERTY(QVariantList hosts READ hosts NOTIFY hostsChanged)
@@ -15,27 +26,56 @@ class Backend : public QObject {
     Q_PROPERTY(QString filter READ filter WRITE setFilter NOTIFY hostsChanged)
     // Why the hosts can't be read; empty when they can.
     Q_PROPERTY(QString error READ error NOTIFY hostsChanged)
+    // Host id to name, for all of them whatever the filter.
+    Q_PROPERTY(QVariantMap names READ names NOTIFY hostsChanged)
+    Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
     Q_PROPERTY(QString program READ program CONSTANT)
 
 public:
     // Tests pass a temp directory and a stand-in for the molo binary.
-    explicit Backend(const QString &directory = {}, const QString &program = {}, QObject *parent = nullptr);
+    explicit Backend(const QString &directory = {}, const QString &program = {},
+                     const Keyring &keyring = Keyring::desktop(), QObject *parent = nullptr);
+    ~Backend() override;
 
     QVariantList hosts() const;
     int hostCount() const { return int(m_store.hosts.size()); }
     QString filter() const { return m_filter; }
     void setFilter(const QString &filter);
     QString error() const { return m_error; }
+    QVariantMap names() const;
+    bool busy() const { return m_worker != nullptr; }
     QString program() const { return m_program; }
+
+    // What the host dialog starts from: id, label, address, port, username,
+    // hasPassword, how many other hosts share its password (sharedWith), and
+    // how many tunnels go with it. Defaults for an id there is no host for.
+    Q_INVOKABLE QVariantMap host(const QString &id) const;
+    // Adds the host, or changes the one with its id. An empty password leaves
+    // the stored one alone. Changing a password other hosts share changes it
+    // for them only when asked to; otherwise this host gets its own.
+    // Answers with hostSaved or failed.
+    Q_INVOKABLE void saveHost(const QVariantMap &fields, const QString &password, bool everywhere);
+    // Removes the host with its tunnels, and its password unless another host
+    // uses it. Answers with hostRemoved or failed.
+    Q_INVOKABLE void removeHost(const QString &id);
 
 signals:
     void hostsChanged();
+    void busyChanged();
+    void hostSaved(const QString &id);
+    void hostRemoved();
+    void failed(const QString &message);
 
 private:
     void reload();
+    // Runs the work, which returns what went wrong, off the GUI thread: the
+    // keyring may stop to ask for its own password.
+    void run(std::function<QString()> work, std::function<void()> done);
 
     QString m_directory;
     QString m_program;
+    Keyring m_keyring;
+    QThread *m_worker = nullptr;
     Store m_store;
     QString m_filter;
     QString m_error;

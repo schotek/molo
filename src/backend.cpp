@@ -3,7 +3,12 @@
 #include <QCollator>
 #include <QCoreApplication>
 #include <QDir>
+#include <QThread>
+#include <QUuid>
 #include <algorithm>
+#include <memory>
+
+#include "secrets.h"
 
 namespace {
 
@@ -18,9 +23,11 @@ QString folded(const QString &text) {
 
 } // namespace
 
-Backend::Backend(const QString &directory, const QString &program, QObject *parent)
+Keyring Keyring::desktop() { return {Secrets::store, Secrets::clear}; }
+
+Backend::Backend(const QString &directory, const QString &program, const Keyring &keyring, QObject *parent)
     : QObject(parent), m_directory(directory.isEmpty() ? Store::defaultDirectory() : directory),
-      m_program(program.isEmpty() ? QCoreApplication::applicationFilePath() : program) {
+      m_program(program.isEmpty() ? QCoreApplication::applicationFilePath() : program), m_keyring(keyring) {
     // An import in a terminal shows up in the open window. The file is
     // replaced rather than rewritten, so it is the directory that is watched.
     m_debounce.setSingleShot(true);
@@ -63,4 +70,147 @@ QVariantList Backend::hosts() const {
             shown << QVariantMap{{"id", host.id}, {"name", host.name()}, {"detail", detail}};
     }
     return shown;
+}
+
+// Closing the window right after Save still saves.
+Backend::~Backend() {
+    if (m_worker) {
+        m_worker->wait();
+        delete m_worker;
+    }
+}
+
+QVariantMap Backend::names() const {
+    QVariantMap names;
+    for (const Host &host : m_store.hosts)
+        names.insert(host.id, host.name());
+    return names;
+}
+
+QVariantMap Backend::host(const QString &id) const {
+    const Host *found = m_store.host(id);
+    const Host host = found ? *found : Host();
+    int sharedWith = 0, tunnels = 0;
+    for (const Host &other : m_store.hosts)
+        sharedWith += !host.identity.isEmpty() && other.identity == host.identity && other.id != host.id;
+    for (const Tunnel &tunnel : m_store.tunnels)
+        tunnels += found && tunnel.host == host.id;
+    return {{"id", host.id}, {"label", host.label}, {"name", host.name()}, {"address", host.address}, {"port", host.port},
+            {"username", host.username}, {"hasPassword", !host.identity.isEmpty()}, {"sharedWith", sharedWith},
+            {"tunnels", tunnels}};
+}
+
+void Backend::run(std::function<QString()> work, std::function<void()> done) {
+    auto error = std::make_shared<QString>();
+    m_worker = QThread::create([work, error] { *error = work(); });
+    connect(m_worker, &QThread::finished, this, [this, error, done] {
+        m_worker->deleteLater();
+        m_worker = nullptr;
+        reload();
+        emit busyChanged();
+        if (error->isEmpty())
+            done();
+        else
+            emit failed(*error);
+    });
+    emit busyChanged();
+    m_worker->start();
+}
+
+void Backend::saveHost(const QVariantMap &fields, const QString &password, bool everywhere) {
+    if (busy())
+        return;
+    const QString address = fields["address"].toString().trimmed();
+    const QString username = fields["username"].toString().trimmed();
+    bool number = false;
+    const int port = fields["port"].toString().trimmed().toInt(&number);
+    const auto spaced = [](const QString &text) {
+        return std::any_of(text.begin(), text.end(), [](QChar c) { return c.isSpace() || !c.isPrint(); });
+    };
+    if (address.isEmpty() || spaced(address)) {
+        emit failed(tr("Enter an address without spaces"));
+        return;
+    }
+    if (!number || port < 1 || port > 65535) {
+        emit failed(tr("The port is a number from 1 to 65535"));
+        return;
+    }
+    if (spaced(username)) {
+        emit failed(tr("The user name can't have spaces"));
+        return;
+    }
+    // ssh reads the answer up to the end of the line.
+    if (password.contains('\n') || password.contains('\r')) {
+        emit failed(tr("The password can't have line breaks"));
+        return;
+    }
+
+    const QString given = fields["id"].toString();
+    const QString id = given.isEmpty() ? QUuid::createUuid().toString(QUuid::WithoutBraces) : given;
+    const QString label = fields["label"].toString().trimmed();
+    const QString directory = m_directory;
+    const Keyring keyring = m_keyring;
+    run([=]() -> QString {
+        // From the file, so what changed it meanwhile isn't undone, and a
+        // damaged one isn't written over.
+        Store store;
+        QString error;
+        if (!Store::load(directory, &store, &error))
+            return tr("The hosts can't be read: %1").arg(error);
+        auto host = std::find_if(store.hosts.begin(), store.hosts.end(), [&](const Host &h) { return h.id == id; });
+        if (host == store.hosts.end()) {
+            if (!given.isEmpty())
+                return tr("The host no longer exists");
+            store.hosts << Host();
+            host = store.hosts.end() - 1;
+            host->id = id;
+        }
+        host->label = label;
+        host->address = address;
+        host->port = port;
+        host->username = username;
+
+        QString added;
+        if (!password.isEmpty()) {
+            const bool shared = std::any_of(store.hosts.begin(), store.hosts.end(), [&](const Host &h) {
+                return h.id != id && h.identity == host->identity;
+            });
+            if (host->identity.isEmpty() || (shared && !everywhere))
+                host->identity = added = QUuid::createUuid().toString(QUuid::WithoutBraces);
+            if (!keyring.store(host->identity, "Molo: " + host->name(), password, &error))
+                return tr("The keyring didn't take the password: %1").arg(error);
+        }
+        if (!store.save(directory, &error)) {
+            QString ignored;
+            if (!added.isEmpty())
+                keyring.clear(added, &ignored);
+            return tr("The host can't be saved: %1").arg(error);
+        }
+        return {};
+    }, [this, id] { emit hostSaved(id); });
+}
+
+void Backend::removeHost(const QString &id) {
+    if (busy())
+        return;
+    const QString directory = m_directory;
+    const Keyring keyring = m_keyring;
+    run([=]() -> QString {
+        Store store;
+        QString error;
+        if (!Store::load(directory, &store, &error))
+            return tr("The hosts can't be read: %1").arg(error);
+        const Host *found = store.host(id);
+        if (!found)
+            return {};
+        const QString identity = found->identity;
+        store.hosts.removeIf([&](const Host &h) { return h.id == id; });
+        store.tunnels.removeIf([&](const Tunnel &t) { return t.host == id; });
+        if (!store.save(directory, &error))
+            return tr("The host can't be saved: %1").arg(error);
+        const bool used = std::any_of(store.hosts.begin(), store.hosts.end(), [&](const Host &h) { return h.identity == identity; });
+        if (!identity.isEmpty() && !used && !keyring.clear(identity, &error))
+            return tr("The host is gone, but its password stayed in the keyring: %1").arg(error);
+        return {};
+    }, [this] { emit hostRemoved(); });
 }
