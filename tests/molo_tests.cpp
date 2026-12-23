@@ -16,6 +16,7 @@
 #include <QtTest>
 
 #include "approve.h"
+#include "availability.h"
 #include "backend.h"
 #include "backup.h"
 #include "filepicker.h"
@@ -29,6 +30,7 @@
 #include "store.h"
 #include "terminalcolors.h"
 #include "theme.h"
+#include "preferences.h"
 #include "remote.h"
 #include "serverstats.h"
 #include "translator.h"
@@ -1229,6 +1231,61 @@ private slots:
         QVERIFY(stats.unsupported());
     }
 
+    void hostsAreAvailableOrNot() {
+        QTemporaryDir dir;
+        QTcpServer answers, closed;
+        QVERIFY(answers.listen(QHostAddress::LocalHost) && closed.listen(QHostAddress::LocalHost));
+        const int port = answers.serverPort(), deadPort = closed.serverPort();
+        closed.close();
+        // Stands in for `ssh -G`: "alias" is a name only ssh knows.
+        const QString ssh = dir.filePath("ssh"), log = dir.filePath("log");
+        QVERIFY(write(ssh, "#!/bin/bash\necho \"$*\" >> '" + log.toUtf8() + "'\necho hostname 127.0.0.1\necho port $3\n"
+                           "[ \"${@: -1}\" = behind ] && echo proxyjump other\nexit 0\n"));
+        QVERIFY(QFile::setPermissions(ssh, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+        Store store;
+        store.hosts << Host{"up", "", "alias", port, "root", ""} << Host{"same", "", "alias", port, "root", ""}
+                    << Host{"down", "", "10.0.0.2", deadPort, "root", ""} << Host{"behind", "", "behind", port, "root", ""};
+        QString error;
+        QVERIFY(store.save(dir.filePath("data"), &error));
+        FakeKeyring keys;
+        Backend backend(dir.filePath("data"), "molo", keys.keyring());
+        Availability availability(&backend, ssh);
+        QTest::qWait(100);
+        QCOMPARE(lines(log), 0);
+        availability.setActive(true);
+        QTRY_COMPARE(availability.states().size(), 4);
+        QCOMPARE(availability.states()["up"].toString(), QString("up"));
+        QCOMPARE(availability.states()["same"].toString(), QString("up"));
+        QCOMPARE(availability.states()["down"].toString(), QString("down"));
+        QCOMPARE(availability.states()["behind"].toString(), QString("unknown"));
+        // Two hosts in one place are one connection, and none went to the one behind.
+        QCOMPARE(lines(log), 3);
+        int connections = 0;
+        auto count = [&] {
+            answers.waitForNewConnection(100);
+            while (QTcpSocket *socket = answers.nextPendingConnection()) {
+                ++connections;
+                delete socket;
+            }
+            return connections;
+        };
+        QCOMPARE(count(), 1);
+        // Searching, or coming back to the window, asks nobody again.
+        backend.setFilter("ali");
+        availability.setActive(false);
+        availability.setActive(true);
+        QTest::qWait(200);
+        QCOMPARE(count(), 1);
+        // A host that leads elsewhere now is asked about, alone.
+        store.hosts[2].port = port;
+        QVERIFY(store.save(dir.filePath("data"), &error));
+        QTRY_COMPARE(availability.states()["down"].toString(), QString("up"));
+        QCOMPARE(lines(log), 4);
+        QCOMPARE(count(), 2);
+        availability.forget();
+        QVERIFY(availability.states().isEmpty());
+    }
+
     void aTunnelHasAnAddressForTheBrowser() {
         Tunnel tunnel{"t", "", "1", false, "127.0.0.1", 9000, "10.0.0.5", 80, false};
         QCOMPARE(Browse::url(tunnel, false), QString("http://localhost:9000"));
@@ -1473,6 +1530,9 @@ private slots:
         LocalFolder::registerType();
         ServerStats::registerType();
 
+        Preferences preferences(dir.path() + "/molo.conf");
+        // Knows the way to nobody, so nothing goes out from the test.
+        Availability availability(&backend, "false");
         TerminalColors terminalColors(&theme);
         QQmlApplicationEngine engine;
         QStringList warnings;
@@ -1483,6 +1543,8 @@ private slots:
         engine.rootContext()->setContextProperty("translator", &translator);
         engine.rootContext()->setContextProperty("theme", &theme);
         engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("preferences", &preferences);
+        engine.rootContext()->setContextProperty("availability", &availability);
         engine.rootContext()->setContextProperty("workspace", &workspace);
         engine.rootContext()->setContextProperty("tunnels", &tunnels);
         engine.rootContext()->setContextProperty("remote", &remote);
@@ -1565,6 +1627,25 @@ private slots:
         backend.saveHost(allowed, "", false);
         QTRY_VERIFY(item(window->contentItem(), "ai-1") && item(window->contentItem(), "ai-1")->isVisible());
         QVERIFY(!item(window->contentItem(), "ai-2")->isVisible());
+
+        // Whether hosts answer is only looked into once the settings say so.
+        {
+            auto *settings = window->findChild<QObject *>("settingsDialog");
+            QVERIFY(settings);
+            auto dot = [&] { return item(window->contentItem(), "available-1"); };
+            QVERIFY(!dot()->isVisible() && !availability.active());
+            QTest::keyClick(window, Qt::Key_Comma, Qt::ControlModifier);
+            QTRY_VERIFY(settings->property("opened").toBool());
+            QTest::keyClick(window, Qt::Key_Space);
+            QVERIFY(preferences.showAvailability() && availability.active());
+            QTRY_COMPARE(dot()->property("answer").toString(), QString("unknown"));
+            QVERIFY(dot()->isVisible());
+            QTest::keyClick(window, Qt::Key_Space);
+            QVERIFY(!preferences.showAvailability() && !availability.active() && availability.states().isEmpty());
+            QTest::keyClick(window, Qt::Key_Escape);
+            QTRY_VERIFY(gone(settings));
+            QTRY_VERIFY(search->hasActiveFocus());
+        }
 
         // Nothing is marked until the arrows are used, and Enter alone does nothing.
         auto *hostList = item(window->contentItem(), "list");
@@ -1866,6 +1947,91 @@ private slots:
         QTest::keyClick(window, Qt::Key_W, shift);
         QTRY_VERIFY(!item(window->contentItem(), "files"));
         QCOMPARE(workspace.liveCount(), 2);
+
+        // The stored password goes to the terminal, and Enter is left to the user.
+        auto *menu = window->findChild<QObject *>("terminalMenu");
+        QVERIFY(menu);
+        QCOMPARE(workspace.focusedHost(), QString("2"));
+        const int front = workspace.focusedPane();
+        QTRY_VERIFY(terminal(front)->hasActiveFocus());
+        QTest::keyClick(window, Qt::Key_K, shift);
+        QTRY_VERIFY(!item(window->contentItem(), "noticeText")->property("text").toString().isEmpty());
+        item(window->contentItem(), "noticeText")->setProperty("text", "");
+        backend.saveHost(backend.host("2"), "s3cret", false);
+        QTRY_VERIFY(backend.host("2")["hasPassword"].toBool());
+        QTest::keyClick(window, Qt::Key_K, shift);
+        QTest::qWait(300);
+        QVERIFY(!logged().contains("s3cret"));
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(logged().contains("2 typed s3cret\n"));
+        // Nor is one typed that would press Enter itself.
+        keys.passwords[backend.store().host("2")->identity] = "rm\nx";
+        QTest::keyClick(window, Qt::Key_K, shift);
+        QTRY_VERIFY(!item(window->contentItem(), "noticeText")->property("text").toString().isEmpty());
+        item(window->contentItem(), "noticeText")->setProperty("text", "");
+
+        // The right button has a menu, which copies what is selected.
+        {
+            QGuiApplication::clipboard()->clear();
+            const QPoint start = terminal(front)->mapToScene({2, 8}).toPoint();
+            QTest::mousePress(window, Qt::LeftButton, {}, start);
+            QTest::mouseMove(window, start + QPoint(100, 0));
+            QTest::mouseMove(window, start + QPoint(200, 0));
+            QTest::mouseRelease(window, Qt::LeftButton, {}, start + QPoint(200, 0));
+            QTest::mouseClick(window, Qt::RightButton, {}, start + QPoint(60, 60));
+            QTRY_VERIFY(menu->property("opened").toBool());
+            click(item(window->contentItem(), "copyItem"));
+            QTRY_VERIFY(gone(menu));
+            QTRY_VERIFY2(QGuiApplication::clipboard()->text().contains("EADY"), qPrintable(QGuiApplication::clipboard()->text()));
+            QTRY_VERIFY(terminal(front)->hasActiveFocus());
+        }
+        // So has the button beside the tabs. It stays open while sizes are tried.
+        click(item(window->contentItem(), "terminalMenuButton"));
+        QTRY_VERIFY(menu->property("opened").toBool());
+        click(item(window->contentItem(), "bigger"));
+        click(item(window->contentItem(), "bigger"));
+        QCOMPARE(preferences.fontSize(), 12);
+        QCOMPARE(terminal(front)->property("font").value<QFont>().pointSize(), 12);
+        QVERIFY(menu->property("opened").toBool());
+        if (const QString shot = qEnvironmentVariable("MOLO_MENU_SHOT"); !shot.isEmpty())
+            window->grabWindow().save(shot);
+        click(item(window->contentItem(), "belowItem"));
+        QTRY_COMPARE(workspace.liveCount(), 3);
+        QTRY_VERIFY(gone(menu));
+        const int below = workspace.focusedPane();
+        QVERIFY(below != front);
+        QTRY_VERIFY(terminal(below) && terminal(below)->hasActiveFocus());
+        QTest::keyClick(window, Qt::Key_Minus, Qt::ControlModifier);
+        QCOMPARE(preferences.fontSize(), 11);
+        QTest::keyClick(window, Qt::Key_0, Qt::ControlModifier);
+        QCOMPARE(preferences.fontSize(), 10);
+        QTest::qWait(200);
+        type("bye");
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_COMPARE(workspace.liveCount(), 2);
+        QTest::keyClick(window, Qt::Key_W, shift);
+        QTRY_VERIFY(!item(window->contentItem(), qPrintable("pane-" + QString::number(below))));
+
+        // The list's edge drags, but never so far that the list is of no use.
+        {
+            auto *side = item(window->contentItem(), "side"), *sideGrip = item(window->contentItem(), "sideGrip");
+            auto drag = [&](int to) {
+                const QPoint edge = sideGrip->mapToScene({sideGrip->width() / 2, 300}).toPoint();
+                QTest::mousePress(window, Qt::LeftButton, {}, edge);
+                QTest::mouseMove(window, QPoint((edge.x() + to) / 2, 300));
+                QTest::mouseMove(window, QPoint(to, 300));
+                QTest::mouseRelease(window, Qt::LeftButton, {}, QPoint(to, 300));
+            };
+            QCOMPARE(side->width(), 300.0);
+            drag(380);
+            QTRY_VERIFY(qAbs(side->width() - 380) < 3);
+            QCOMPARE(preferences.sideWidth(), int(side->width()));
+            QCOMPARE(Preferences(dir.path() + "/molo.conf").sideWidth(), preferences.sideWidth());
+            drag(40);
+            QTRY_COMPARE(side->width(), 220.0);
+            QTest::mouseDClick(window, Qt::LeftButton, {}, sideGrip->mapToScene({sideGrip->width() / 2, 300}).toPoint());
+            QTRY_COMPARE(side->width(), 300.0);
+        }
 
         // A tunnel is made from the keyboard too.
         auto *tunnelDialog = window->findChild<QObject *>("tunnelDialog");

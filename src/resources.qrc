@@ -13,6 +13,8 @@
         <file alias="HostDialog.qml">HostDialog.qml</file>
         <file alias="PaneFrame.qml">PaneFrame.qml</file>
         <file alias="TerminalPane.qml">TerminalPane.qml</file>
+        <file alias="SettingsDialog.qml">SettingsDialog.qml</file>
+        <file alias="TerminalMenu.qml">TerminalMenu.qml</file>
         <file alias="StatsBar.qml">StatsBar.qml</file>
         <file alias="Gauge.qml">Gauge.qml</file>
         <file alias="molo.svg">../share/molo.svg</file>

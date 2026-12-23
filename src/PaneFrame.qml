@@ -13,6 +13,7 @@ Item {
     required property var shell
     // Asks before it cuts a live connection.
     signal closeRequested()
+    signal menuRequested()
 
     readonly property bool live: loader.item !== null && loader.item.running
     readonly property bool wantsFocus: entry.focused
@@ -41,6 +42,7 @@ Item {
     }
     function copy() { if (!entry.files) loader.item.copy() }
     function paste() { if (!entry.files) loader.item.paste() }
+    function typePassword() { if (!entry.files && live) loader.item.typePassword() }
     function reconnect() {
         if (entry.files) {
             loader.item.refresh()
@@ -57,6 +59,7 @@ Item {
             hostId: frame.entry.host
             hostName: frame.shell.hostName(frame.entry.host, frame.entry.name)
             onEntered: workspace.focusPane(frame.entry.id)
+            onMenuRequested: frame.menuRequested()
             onEnded: if (hasKeyboard) reconnectButton.forceActiveFocus()
         }
     }

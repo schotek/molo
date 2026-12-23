@@ -67,6 +67,20 @@ makes way as soon as ssh asks or reports something.
 Terminals of one host share a connection, so only the first one logs in. It
 stays open for a minute after the last one closes.
 
+`☰` at the end of the tabs, or the right mouse button in a terminal, has what can be done with
+it: copy the selected text, paste, split, and change the size of the text. It also types the
+host's stored password where the cursor is, for `sudo` and the like. Enter stays with you, so
+look first that something asks for a password: anywhere else it can be read on the screen. A
+program that uses the mouse itself, such as `htop`, leaves both selecting and the menu to the
+mouse with Shift.
+
+`Show which hosts are available` in the settings (`⋮` beside the search) puts a dot at each host:
+green when it answers, red when it doesn't, hollow when the way there leads through another
+server. Once a minute, while the window is in use, Molo opens a connection to each one's SSH port
+and closes it again, without logging in. It is off at first, because servers may note that.
+
+The edge of the list drags to make it wider or narrower; a double click puts it back.
+
 A thin line under the terminal says how busy the server is, every second: its processor,
 memory, swap and disks. Point at one for more. The numbers come over the connection that is
 open already, from a small command that runs there as long as the host is in front. A server
@@ -163,11 +177,14 @@ put it there from the package; from a checkout it is
 | Ctrl+Shift+N / Ctrl+Shift+E | New host or tunnel / edit the selected one |
 | Ctrl+Shift+O | Files of the host |
 | Ctrl+Shift+X / Ctrl+Shift+I | Export / import |
+| Ctrl+, | Settings |
 | Ctrl+Shift+T | Same host in a new tab |
 | Ctrl+Shift+D / Ctrl+Shift+S | Split side by side / top and bottom |
 | Ctrl+Shift+arrows | Move between split terminals |
 | Ctrl+Tab / Ctrl+Shift+Tab | Next / previous tab |
 | Ctrl+Shift+C / Ctrl+Shift+V | Copy / paste in the terminal |
+| Ctrl+Shift+K | Type the stored password, without Enter |
+| Ctrl++ / Ctrl+- / Ctrl+0 | Bigger / smaller / usual text |
 | Ctrl+Shift+R | Connect again |
 | Ctrl+Shift+W | Close the terminal |
 | Ctrl+Shift+H | Show or hide the shortcuts |

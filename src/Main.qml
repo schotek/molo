@@ -28,6 +28,10 @@ ApplicationWindow {
     // What a question about hanging up or deleting was asked for.
     property var pending: null
     property bool leaving: false
+    // The list's width while its edge is dragged, and what is left for
+    // terminals in a small window.
+    property real draggedWidth: 0
+    readonly property int sideWidth: Math.max(preferences.leastSideWidth, Math.min(draggedWidth > 0 ? draggedWidth : preferences.sideWidth, width - 340))
     // Between the export dialog and the one for the file.
     property string exportPassword: ""
     // What the side lists.
@@ -111,6 +115,7 @@ ApplicationWindow {
         else
             tunnels.start(tunnel.id, false)
     }
+    function splitPane(sideBySide) { another((id, name) => workspace.split(id, name, sideBySide)) }
     // Another terminal of the host that has the keyboard.
     function another(how) {
         const id = workspace.focusedHost
@@ -153,6 +158,11 @@ ApplicationWindow {
         }
     }
 
+    Binding { target: availability; property: "active"; value: preferences.showAvailability && win.active }
+    Connections {
+        target: preferences
+        function onChanged() { if (!preferences.showAvailability) availability.forget() }
+    }
     Connections {
         target: workspace
         // The last terminal is gone, and the keyboard with it.
@@ -207,18 +217,19 @@ ApplicationWindow {
 
     // The terminal needs the bare keys and Ctrl with a letter, so everything
     // here is on Ctrl+Shift, but for walking the tabs.
-    readonly property bool free: !hostDialog.opened && !tunnelDialog.opened && !nameDialog.opened && !exportDialog.opened && !importDialog.opened && !confirm.opened && !help.opened
+    readonly property bool free: !hostDialog.opened && !tunnelDialog.opened && !nameDialog.opened && !exportDialog.opened && !importDialog.opened && !confirm.opened && !help.opened && !settingsDialog.opened
     readonly property bool open: free && workspace.focusedPane !== 0
     Shortcut { sequence: "Ctrl+Shift+F"; enabled: win.free; onActivated: win.find(false) }
     Shortcut { sequence: "Ctrl+Shift+P"; enabled: win.free; onActivated: win.find(true) }
     Shortcut { sequence: "Ctrl+Shift+N"; enabled: win.free; onActivated: win.addOne() }
     Shortcut { sequence: "Ctrl+Shift+E"; enabled: win.free; onActivated: win.editOne() }
     Shortcut { sequence: "Ctrl+Shift+O"; enabled: win.free; onActivated: win.showFiles() }
+    Shortcut { sequence: "Ctrl+,"; enabled: win.free; onActivated: settingsDialog.open() }
     Shortcut { sequence: "Ctrl+Shift+X"; enabled: win.free; onActivated: exportDialog.open() }
     Shortcut { sequence: "Ctrl+Shift+I"; enabled: win.free; onActivated: filePicker.openExport() }
     Shortcut { sequence: "Ctrl+Shift+T"; enabled: win.open; onActivated: win.another((id, name) => workspace.openTab(id, name)) }
-    Shortcut { sequence: "Ctrl+Shift+D"; enabled: win.open; onActivated: win.another((id, name) => workspace.split(id, name, true)) }
-    Shortcut { sequence: "Ctrl+Shift+S"; enabled: win.open; onActivated: win.another((id, name) => workspace.split(id, name, false)) }
+    Shortcut { sequence: "Ctrl+Shift+D"; enabled: win.open; onActivated: win.splitPane(true) }
+    Shortcut { sequence: "Ctrl+Shift+S"; enabled: win.open; onActivated: win.splitPane(false) }
     Shortcut { sequence: "Ctrl+Shift+Left"; enabled: win.open; onActivated: workspace.moveFocus(Workspace.Left) }
     Shortcut { sequence: "Ctrl+Shift+Right"; enabled: win.open; onActivated: workspace.moveFocus(Workspace.Right) }
     Shortcut { sequence: "Ctrl+Shift+Up"; enabled: win.open; onActivated: workspace.moveFocus(Workspace.Up) }
@@ -227,6 +238,11 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+Shift+Tab"; enabled: win.open; onActivated: workspace.stepTab(-1) }
     Shortcut { sequence: "Ctrl+Shift+C"; enabled: win.open; onActivated: win.pane().copy() }
     Shortcut { sequence: "Ctrl+Shift+V"; enabled: win.open; onActivated: win.pane().paste() }
+    Shortcut { sequence: "Ctrl+Shift+K"; enabled: win.open && !win.inFiles; onActivated: win.pane().typePassword() }
+    // As in every terminal, and with + where it takes Shift and where it doesn't.
+    Shortcut { sequences: ["Ctrl++", "Ctrl+=", "Ctrl+Shift+="]; enabled: win.open; onActivated: preferences.fontSize += 1 }
+    Shortcut { sequence: "Ctrl+-"; enabled: win.open; onActivated: preferences.fontSize -= 1 }
+    Shortcut { sequence: "Ctrl+0"; enabled: win.open; onActivated: preferences.fontSize = preferences.usualFontSize }
     Shortcut { sequence: "Ctrl+Shift+R"; enabled: win.open; onActivated: if (win.inFiles || !win.pane().live) win.pane().reconnect() }
     Shortcut { sequence: "Ctrl+Shift+W"; enabled: win.open; onActivated: win.closePane(win.pane()) }
     Shortcut { sequence: "Ctrl+Shift+H"; enabled: win.free || help.opened; onActivated: help.opened ? help.close() : help.open() }
@@ -238,12 +254,14 @@ ApplicationWindow {
         LayoutMirroring.childrenInherit: true
 
         RowLayout {
+            id: halves
             anchors.fill: parent
             spacing: 0
 
             ColumnLayout {
-                Layout.preferredWidth: 300
-                Layout.maximumWidth: 300
+                objectName: "side"
+                Layout.preferredWidth: win.sideWidth
+                Layout.maximumWidth: win.sideWidth
                 Layout.fillHeight: true
                 spacing: 0
 
@@ -273,6 +291,8 @@ ApplicationWindow {
 
                             Label {
                                 anchors.centerIn: parent
+                                width: Math.min(implicitWidth, parent.width)
+                                elide: Text.ElideRight
                                 text: side.modelData.text
                                 color: side.current ? theme.foreground : win.muted
                             }
@@ -343,17 +363,23 @@ ApplicationWindow {
                         text: "⋮"
                         font.pixelSize: 20
                         focusPolicy: Qt.NoFocus
-                        Accessible.name: qsTr("Export and import")
+                        Accessible.name: qsTr("Settings, export and import")
                         ToolTip.visible: hovered && !moreMenu.visible
                         ToolTip.delay: 600
-                        ToolTip.text: qsTr("Export and import")
+                        ToolTip.text: qsTr("Settings, export and import")
                         onClicked: moreMenu.open()
 
                         Menu {
                             id: moreMenu
                             objectName: "moreMenu"
                             y: parent.height
-                            Material.roundedScale: theme.radius
+                            implicitWidth: 200
+                            background: Rectangle {
+                                color: theme.background
+                                border.color: Qt.alpha(theme.foreground, 0.3)
+                                radius: theme.radius
+                            }
+                            MenuItem { objectName: "settingsItem"; text: qsTr("Settings…"); onTriggered: settingsDialog.open() }
                             MenuItem { objectName: "exportItem"; text: qsTr("Export…"); onTriggered: exportDialog.open() }
                             MenuItem { objectName: "importItem"; text: qsTr("Import…"); onTriggered: filePicker.openExport() }
                         }
@@ -411,8 +437,33 @@ ApplicationWindow {
                             }
                         }
 
-                        ColumnLayout {
+                        // Whether it answers: green, red, and hollow when that
+                        // isn't known. Not the theme's colors, which in some
+                        // themes are neither.
+                        Rectangle {
+                            id: answers
+                            objectName: "available-" + row.modelData.id
+                            readonly property string answer: availability.states[row.modelData.id] || ""
                             anchors.left: parent.left
+                            anchors.leftMargin: 10
+                            anchors.verticalCenter: parent.verticalCenter
+                            visible: preferences.showAvailability
+                            width: 8
+                            height: 8
+                            radius: 4
+                            color: answer === "up" ? (theme.light ? "#1a7f37" : "#3fb950")
+                                 : answer === "down" ? (theme.light ? "#cf222e" : "#f85149") : "transparent"
+                            border.width: answer === "up" || answer === "down" ? 0 : 1
+                            border.color: win.muted
+                            HoverHandler { id: answersHover; margin: 8 }
+                            ToolTip.visible: answersHover.hovered
+                            ToolTip.delay: 400
+                            ToolTip.text: answer === "up" ? qsTr("Available") : answer === "down" ? qsTr("Doesn't answer")
+                                        : answer === "unknown" ? qsTr("Can't be told: the way there leads through another server") : qsTr("Finding out…")
+                        }
+
+                        ColumnLayout {
+                            anchors.left: answers.visible ? answers.right : parent.left
                             anchors.right: filesButton.opacity > 0 ? filesButton.left : editButton.left
                             anchors.leftMargin: 12
                             anchors.rightMargin: 8
@@ -690,7 +741,33 @@ ApplicationWindow {
             Rectangle {
                 Layout.preferredWidth: 1
                 Layout.fillHeight: true
-                color: Qt.alpha(win.muted, 0.4)
+                // Its grip reaches over both sides.
+                z: 1
+                color: grip.pressed || grip.containsMouse ? theme.accent : Qt.alpha(win.muted, 0.4)
+                MouseArea {
+                    id: grip
+                    objectName: "sideGrip"
+                    anchors.fill: parent
+                    anchors.margins: -4
+                    anchors.topMargin: 0
+                    anchors.bottomMargin: 0
+                    hoverEnabled: true
+                    preventStealing: true
+                    cursorShape: Qt.SplitHCursor
+                    onPositionChanged: mouse => {
+                        if (!pressed)
+                            return
+                        const x = mapToItem(halves, mouse.x, mouse.y).x
+                        win.draggedWidth = Math.max(1, win.rightToLeft ? halves.width - x : x)
+                    }
+                    onReleased: {
+                        if (win.draggedWidth > 0)
+                            preferences.sideWidth = win.sideWidth
+                        win.draggedWidth = 0
+                    }
+                    onCanceled: win.draggedWidth = 0
+                    onDoubleClicked: preferences.sideWidth = preferences.usualSideWidth
+                }
             }
 
             ColumnLayout {
@@ -698,64 +775,94 @@ ApplicationWindow {
                 Layout.fillHeight: true
                 spacing: 0
 
-                ListView {
-                    id: tabBar
-                    objectName: "tabBar"
+                RowLayout {
                     Layout.fillWidth: true
                     Layout.preferredHeight: 40
-                    visible: count > 0
-                    orientation: ListView.Horizontal
-                    boundsBehavior: Flickable.StopAtBounds
-                    clip: true
-                    model: workspace.tabs
-                    currentIndex: workspace.currentTab
-                    highlightMoveDuration: 0
+                    Layout.maximumHeight: 40
+                    visible: tabBar.count > 0
+                    spacing: 0
 
-                    delegate: Rectangle {
-                        id: tab
-                        required property int index
-                        required property var modelData
-                        readonly property bool current: index === workspace.currentTab
+                    ListView {
+                        id: tabBar
+                        objectName: "tabBar"
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        orientation: ListView.Horizontal
+                        boundsBehavior: Flickable.StopAtBounds
+                        clip: true
+                        model: workspace.tabs
+                        currentIndex: workspace.currentTab
+                        highlightMoveDuration: 0
 
-                        objectName: "tab-" + index
-                        width: Math.max(120, Math.min(220, ListView.view.width / Math.max(1, ListView.view.count)))
-                        height: ListView.view.height
-                        color: current ? Qt.alpha(theme.accent, 0.22)
-                             : tabHover.hovered ? Qt.alpha(theme.accent, 0.1) : "transparent"
+                        delegate: Rectangle {
+                            id: tab
+                            required property int index
+                            required property var modelData
+                            readonly property bool current: index === workspace.currentTab
 
-                        HoverHandler { id: tabHover }
-                        TapHandler {
-                            acceptedButtons: Qt.LeftButton
-                            onTapped: { workspace.currentTab = tab.index; win.focusPane() }
+                            objectName: "tab-" + index
+                            width: Math.max(120, Math.min(220, ListView.view.width / Math.max(1, ListView.view.count)))
+                            height: ListView.view.height
+                            color: current ? Qt.alpha(theme.accent, 0.22)
+                                 : tabHover.hovered ? Qt.alpha(theme.accent, 0.1) : "transparent"
+
+                            HoverHandler { id: tabHover }
+                            TapHandler {
+                                acceptedButtons: Qt.LeftButton
+                                onTapped: { workspace.currentTab = tab.index; win.focusPane() }
+                            }
+                            TapHandler {
+                                acceptedButtons: Qt.MiddleButton
+                                onTapped: win.closeTab(tab.index)
+                            }
+
+                            Label {
+                                anchors.left: parent.left
+                                anchors.right: closeButton.left
+                                anchors.leftMargin: 14
+                                anchors.verticalCenter: parent.verticalCenter
+                                readonly property string name: win.hostName(tab.modelData.host, tab.modelData.name)
+                                text: tab.modelData.files ? qsTr("%1: files").arg(name) : name
+                                textFormat: Text.PlainText
+                                elide: Text.ElideRight
+                                color: tab.modelData.live || tab.modelData.files ? theme.foreground : win.muted
+                            }
+                            ToolButton {
+                                id: closeButton
+                                objectName: "closeTab-" + tab.index
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: 36
+                                height: 36
+                                text: "×"
+                                font.pixelSize: 18
+                                focusPolicy: Qt.NoFocus
+                                Accessible.name: qsTr("Close")
+                                onClicked: win.closeTab(tab.index)
+                            }
                         }
-                        TapHandler {
-                            acceptedButtons: Qt.MiddleButton
-                            onTapped: win.closeTab(tab.index)
-                        }
+                    }
 
-                        Label {
-                            anchors.left: parent.left
-                            anchors.right: closeButton.left
-                            anchors.leftMargin: 14
-                            anchors.verticalCenter: parent.verticalCenter
-                            readonly property string name: win.hostName(tab.modelData.host, tab.modelData.name)
-                            text: tab.modelData.files ? qsTr("%1: files").arg(name) : name
-                            textFormat: Text.PlainText
-                            elide: Text.ElideRight
-                            color: tab.modelData.live || tab.modelData.files ? theme.foreground : win.muted
-                        }
-                        ToolButton {
-                            id: closeButton
-                            objectName: "closeTab-" + tab.index
-                            anchors.right: parent.right
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: 36
-                            height: 36
-                            text: "×"
-                            font.pixelSize: 18
-                            focusPolicy: Qt.NoFocus
-                            Accessible.name: qsTr("Close")
-                            onClicked: win.closeTab(tab.index)
+                    ToolButton {
+                        id: menuButton
+                        objectName: "terminalMenuButton"
+                        Layout.preferredWidth: 40
+                        Layout.preferredHeight: 40
+                        focusPolicy: Qt.NoFocus
+                        Accessible.name: qsTr("Terminal menu")
+                        ToolTip.visible: hovered && !terminalMenu.visible
+                        ToolTip.delay: 600
+                        ToolTip.text: qsTr("Terminal menu")
+                        onClicked: terminalMenu.popup(menuButton, win.rightToLeft ? 0 : menuButton.width - terminalMenu.width, menuButton.height)
+                        contentItem: Item {
+                            Column {
+                                anchors.centerIn: parent
+                                spacing: 4
+                                Repeater {
+                                    model: 3
+                                    delegate: Rectangle { width: 16; height: 1.5; color: Qt.alpha(theme.foreground, 0.8) }
+                                }
+                            }
                         }
                     }
                 }
@@ -764,7 +871,7 @@ ApplicationWindow {
                 Rectangle {
                     Layout.fillWidth: true
                     Layout.preferredHeight: 1
-                    visible: tabBar.visible
+                    visible: tabBar.count > 0
                     color: Qt.alpha(win.muted, 0.4)
                 }
 
@@ -794,6 +901,7 @@ ApplicationWindow {
                             id: frame
                             shell: win
                             onCloseRequested: win.closePane(frame)
+                            onMenuRequested: terminalMenu.popup()
                         }
                     }
 
@@ -870,6 +978,12 @@ ApplicationWindow {
         }
     }
 
+    TerminalMenu {
+        id: terminalMenu
+        objectName: "terminalMenu"
+        shell: win
+    }
+
     HostDialog {
         id: hostDialog
         objectName: "hostDialog"
@@ -905,6 +1019,13 @@ ApplicationWindow {
     ImportDialog {
         id: importDialog
         objectName: "importDialog"
+        rightToLeft: win.rightToLeft
+        onClosed: win.focusPane()
+    }
+
+    SettingsDialog {
+        id: settingsDialog
+        objectName: "settingsDialog"
         rightToLeft: win.rightToLeft
         onClosed: win.focusPane()
     }
@@ -1022,6 +1143,7 @@ ApplicationWindow {
                     { keys: "Ctrl+Shift+E", action: qsTr("Edit the selected host or tunnel") },
                     { keys: "Ctrl+Shift+O", action: qsTr("Files of the host") },
                     { keys: "Ctrl+Shift+X / I", action: qsTr("Export / import") },
+                    { keys: "Ctrl+,", action: qsTr("Settings") },
                     { keys: "Ctrl+Shift+T", action: qsTr("Same host in a new tab") },
                     { keys: "Ctrl+Shift+D", action: qsTr("Split side by side") },
                     { keys: "Ctrl+Shift+S", action: qsTr("Split top and bottom") },
@@ -1029,6 +1151,8 @@ ApplicationWindow {
                     { keys: "Ctrl+Tab", action: qsTr("Next tab (with Shift, the previous one)") },
                     { keys: "Ctrl+Shift+C", action: qsTr("Copy from the terminal") },
                     { keys: "Ctrl+Shift+V", action: qsTr("Paste into the terminal") },
+                    { keys: "Ctrl+Shift+K", action: qsTr("Type the stored password") },
+                    { keys: "Ctrl++ / − / 0", action: qsTr("Bigger, smaller, usual text") },
                     { keys: "Ctrl+Shift+R", action: qsTr("Connect again") },
                     { keys: "Ctrl+Shift+W", action: qsTr("Close the terminal") },
                     { keys: "Ctrl+Shift+H", action: qsTr("Show or hide the shortcuts") },

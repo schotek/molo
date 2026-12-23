@@ -11,11 +11,13 @@
 #include <QUrl>
 
 #include "approve.h"
+#include "availability.h"
 #include "backend.h"
 #include "cli.h"
 #include "filebrowser.h"
 #include "localfolder.h"
 #include "portalfilepicker.h"
+#include "preferences.h"
 #include "remote.h"
 #include "serverstats.h"
 #include "terminalcolors.h"
@@ -55,6 +57,8 @@ int main(int argc, char *argv[]) {
 
     Theme theme;
     Backend backend;
+    Preferences preferences;
+    Availability availability(&backend);
     Workspace workspace;
     SystemdUnits units(QCoreApplication::applicationFilePath());
     Tunnels tunnels(&backend, &units);
@@ -72,6 +76,8 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("translator", &translator);
     engine.rootContext()->setContextProperty("theme", &theme);
     engine.rootContext()->setContextProperty("backend", &backend);
+    engine.rootContext()->setContextProperty("preferences", &preferences);
+    engine.rootContext()->setContextProperty("availability", &availability);
     engine.rootContext()->setContextProperty("workspace", &workspace);
     engine.rootContext()->setContextProperty("tunnels", &tunnels);
     engine.rootContext()->setContextProperty("remote", &remote);

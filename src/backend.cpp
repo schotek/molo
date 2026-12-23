@@ -3,6 +3,7 @@
 #include <QCollator>
 #include <QCoreApplication>
 #include <QDir>
+#include <QPointer>
 #include <QRegularExpression>
 #include <QThread>
 #include <QUuid>
@@ -78,6 +79,10 @@ Backend::~Backend() {
     if (m_worker) {
         m_worker->wait();
         delete m_worker;
+    }
+    if (m_lookup) {
+        m_lookup->wait();
+        delete m_lookup;
     }
 }
 
@@ -217,6 +222,41 @@ void Backend::removeHost(const QString &id) {
             return tr("The host is gone, but its password stayed in the keyring: %1").arg(error);
         return {};
     }, [this] { emit hostRemoved(); });
+}
+
+void Backend::typePassword(const QString &id, QObject *terminal) {
+    const Host *host = m_store.host(id);
+    if (m_lookup || !terminal)
+        return;
+    if (!host || host->identity.isEmpty()) {
+        emit failed(tr("This host has no stored password"));
+        return;
+    }
+    struct Found {
+        QString password, error;
+    };
+    auto found = std::make_shared<Found>();
+    // The keyring may stop to ask for its own password.
+    m_lookup = QThread::create([found, lookup = m_keyring.lookup, identity = host->identity] {
+        found->password = lookup(identity, &found->error);
+    });
+    connect(m_lookup, &QThread::finished, this, [this, found, terminal = QPointer<QObject>(terminal)] {
+        m_lookup->deleteLater();
+        m_lookup = nullptr;
+        QString &password = found->password;
+        // One with a line break would run as a command where it isn't asked for.
+        const bool typeable = std::none_of(password.cbegin(), password.cend(), [](QChar c) { return c.category() == QChar::Other_Control; });
+        if (!found->error.isEmpty())
+            emit failed(tr("The keyring didn't give the password: %1").arg(found->error));
+        else if (password.isEmpty())
+            emit failed(tr("This host has no stored password"));
+        else if (!typeable)
+            emit failed(tr("The stored password can't be typed into a terminal"));
+        else if (terminal)
+            QMetaObject::invokeMethod(terminal, "sendText", Q_ARG(QString, password));
+        password.fill('\0');
+    });
+    m_lookup->start();
 }
 
 QVariantList Backend::choices() const {

@@ -59,6 +59,11 @@ public:
     // uses it. Answers with hostRemoved or failed.
     Q_INVOKABLE void removeHost(const QString &id);
 
+    // Types the host's stored password where the terminal's cursor is, without
+    // Enter. It goes straight there, not through the window or the clipboard.
+    // Answers with failed when it can't.
+    Q_INVOKABLE void typePassword(const QString &id, QObject *terminal);
+
     // The same for tunnels: id, label, host, remote, bindAddress, bindPort,
     // targetAddress, targetPort. Saving one settles which way it goes.
     Q_INVOKABLE QVariantMap tunnel(const QString &id) const;
@@ -103,6 +108,7 @@ private:
     QString m_program;
     Keyring m_keyring;
     QThread *m_worker = nullptr;
+    QThread *m_lookup = nullptr;
     Store m_store;
     QString m_filter;
     QString m_error;

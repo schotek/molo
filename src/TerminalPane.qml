@@ -14,12 +14,14 @@ Rectangle {
     signal ended()
     // The keyboard arrived here, by a click or otherwise.
     signal entered()
+    signal menuRequested()
 
     color: theme.background
 
     function focusTerminal() { terminal.forceActiveFocus() }
     function copy() { terminal.copyClipboard() }
     function paste() { terminal.pasteClipboard() }
+    function typePassword() { backend.typePassword(hostId, session) }
 
     QMLTermWidget {
         id: terminal
@@ -27,7 +29,7 @@ Rectangle {
         anchors.fill: parent
         anchors.margins: 12
         font.family: "monospace"
-        font.pointSize: 10
+        font.pointSize: preferences.fontSize
         colorScheme: terminalColors.scheme
         onActiveFocusChanged: if (activeFocus) pane.entered()
         // Terminals read left to right in every language.
@@ -66,6 +68,21 @@ Rectangle {
             acceptedButtons: Qt.AllButtons
             gesturePolicy: TapHandler.DragThreshold
             onPressedChanged: if (pressed) terminal.forceActiveFocus()
+        }
+        // A program that uses the mouse gets the right button itself, unless
+        // Shift is held, as for selecting text.
+        TapHandler {
+            enabled: !terminal.terminalUsesMouse
+            acceptedButtons: Qt.RightButton
+            gesturePolicy: TapHandler.DragThreshold
+            onTapped: pane.menuRequested()
+        }
+        TapHandler {
+            enabled: terminal.terminalUsesMouse
+            acceptedButtons: Qt.RightButton
+            acceptedModifiers: Qt.ShiftModifier
+            gesturePolicy: TapHandler.DragThreshold
+            onTapped: pane.menuRequested()
         }
 
         // Where the view is in the scrollback, once there is some.
