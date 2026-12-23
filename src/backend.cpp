@@ -9,8 +9,6 @@
 #include <algorithm>
 #include <memory>
 
-#include "secrets.h"
-
 namespace {
 
 // Lower case without accents, so "prazsky" finds "Pražský".
@@ -23,8 +21,6 @@ QString folded(const QString &text) {
 }
 
 } // namespace
-
-Keyring Keyring::desktop() { return {Secrets::store, Secrets::clear}; }
 
 Backend::Backend(const QString &directory, const QString &program, const Keyring &keyring, QObject *parent)
     : QObject(parent), m_directory(directory.isEmpty() ? Store::defaultDirectory() : directory),
@@ -102,7 +98,7 @@ QVariantMap Backend::host(const QString &id) const {
         tunnels += found && tunnel.host == host.id;
     return {{"id", host.id}, {"label", host.label}, {"name", host.name()}, {"address", host.address}, {"port", host.port},
             {"username", host.username}, {"hasPassword", !host.identity.isEmpty()}, {"sharedWith", sharedWith},
-            {"tunnels", tunnels}};
+            {"tunnels", tunnels}, {"ai", host.ai}};
 }
 
 void Backend::run(std::function<QString()> work, std::function<void()> done) {
@@ -153,6 +149,7 @@ void Backend::saveHost(const QVariantMap &fields, const QString &password, bool 
     const QString given = fields["id"].toString();
     const QString id = given.isEmpty() ? QUuid::createUuid().toString(QUuid::WithoutBraces) : given;
     const QString label = fields["label"].toString().trimmed();
+    const QVariant ai = fields["ai"];
     const QString directory = m_directory;
     const Keyring keyring = m_keyring;
     run([=]() -> QString {
@@ -174,6 +171,8 @@ void Backend::saveHost(const QVariantMap &fields, const QString &password, bool 
         host->address = address;
         host->port = port;
         host->username = username;
+        if (ai.isValid())
+            host->ai = ai.toBool();
 
         QString added;
         if (!password.isEmpty()) {
@@ -296,4 +295,61 @@ void Backend::removeTunnel(const QString &id) {
         store.tunnels.removeIf([&](const Tunnel &t) { return t.id == id; });
         return store.save(directory, &error) ? QString() : tr("The tunnel can't be saved: %1").arg(error);
     }, [this] { emit tunnelRemoved(); });
+}
+
+void Backend::exportTo(const QString &path, const QString &password) {
+    if (busy())
+        return;
+    const QString directory = m_directory;
+    const Keyring keyring = m_keyring;
+    run([=]() -> QString {
+        Backup backup;
+        QString error;
+        if (!Backup::collect(directory, keyring, &backup, &error))
+            return error;
+        const QByteArray contents = backup.pack(password, &error);
+        if (!contents.isEmpty())
+            Backup::write(path, contents, &error);
+        return error;
+    }, [this, path] { emit exported(path); });
+}
+
+void Backend::openExport(const QString &path, const QString &password) {
+    if (busy())
+        return;
+    auto opened = std::make_shared<Backup>();
+    auto result = std::make_shared<Backup::Result>(Backup::Failed);
+    run([=]() -> QString {
+        QByteArray contents;
+        QString error;
+        if (Backup::read(path, &contents, &error))
+            *result = Backup::unpack(contents, password, opened.get(), &error);
+        return error;
+    }, [=] {
+        if (*result == Backup::Locked) {
+            emit exportLocked(!password.isEmpty());
+            return;
+        }
+        m_opened = *opened;
+        emit exportOpened({{"hosts", m_opened.store.hosts.size()}, {"tunnels", m_opened.store.tunnels.size()},
+                           {"passwords", m_opened.passwords.size()}, {"known", m_opened.knownTo(m_store)}});
+    });
+}
+
+void Backend::importOpened(bool replace) {
+    if (busy())
+        return;
+    const QString directory = m_directory;
+    const Keyring keyring = m_keyring;
+    const Backup opened = m_opened;
+    auto outcome = std::make_shared<Backup::Outcome>();
+    run([=]() -> QString {
+        QString error;
+        opened.mergeInto(directory, keyring, replace, outcome.get(), &error);
+        return error;
+    }, [=] {
+        forgetOpened();
+        emit imported({{"added", outcome->added}, {"replaced", outcome->replaced}, {"kept", outcome->kept},
+                       {"skipped", outcome->skipped}, {"tunnels", outcome->replacedTunnels}});
+    });
 }

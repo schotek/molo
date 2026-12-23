@@ -3,7 +3,26 @@
 SSH hosts, terminals, files and tunnels for Omarchy. Molo keeps a searchable list of hosts and
 opens them with the system's `ssh`; passwords live in the desktop's keyring.
 
-## Import
+![Two terminals of one host, side by side](docs/terminals.png)
+
+## Export and import
+
+`⋮` beside the search writes hosts, tunnels, their passwords and the keys of
+known servers to one `.molo` file, and reads such a file back. The export is
+encrypted with a password (scrypt and AES-256-GCM), or in the open, when anybody
+who gets the file can read the passwords in it. SSH keys from `~/.ssh` aren't in
+it.
+
+An import adds what isn't there yet. Hosts and tunnels that are there already stay
+as they are unless you tick that they should be replaced, and nothing is ever
+removed. A server whose key is known keeps it.
+
+    molo export <file> [--encrypt]
+    molo import <file> [--replace]
+
+do the same in a terminal, and ask for the password there or read it from a pipe.
+
+### From Termius
 
     molo import <folder>
 
@@ -25,7 +44,7 @@ stays open for a minute after the last one closes.
 
 ## Files
 
-`Files` on a host's row, or Ctrl+Shift+O, opens a two-panel file manager in a
+The folder on a host's row, or Ctrl+Shift+O, opens a two-panel file manager in a
 tab: this computer on the left, the host over SFTP on the right. It shares the
 connection of the host's terminals. Nobody can answer a question there, so a
 server that is new, or that asks for a code, wants a terminal first.
@@ -42,6 +61,8 @@ server that is new, or that asks for a code, wants a terminal first.
 | F8, Delete | Delete: to the trash on this computer, for good on the server |
 | Ctrl+R | Read the folder again |
 
+![The file manager: this computer on the left, the server on the right](docs/files.png)
+
 Under the panels, each transfer shows how much is done, how fast it goes, how
 long is left and, for a folder, which file it is at. Afterwards it says how long
 it took and the average speed, and goes away after ten seconds unless something
@@ -54,6 +75,8 @@ rights, so one that breaks off leaves it incomplete. Links inside a folder are
 left out.
 
 ## Tunnels
+
+![Tunnels with their switches](docs/tunnels.png)
 
 The Tunnels side of the list switches them on and off; `+` and `⋯` add, change
 and delete them. Each one runs as a
@@ -69,6 +92,25 @@ page, such as for a database. It doesn't open again when a dropped tunnel is bac
 
 A tunnel whose direction was guessed by the import asks
 before it starts, until it is saved in its dialog.
+
+## AI (MCP)
+
+`molo mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server
+on stdin and stdout, so an AI client can use your servers. For Claude Code:
+
+    claude mcp add --scope user molo -- molo mcp
+
+It reaches only hosts with `Allow AI to use it` ticked in their dialog, which no
+host has at first, not even after an import. It can list them and their tunnels,
+list folders and read files without asking. Before it runs a command, writes a
+file, copies something either way or switches a tunnel, a window shows exactly
+what is to happen; Esc denies, Ctrl+Enter allows, and no answer in five minutes is a
+no. It never hands out passwords.
+
+![The question before a command is run](docs/approve.png)
+
+What it reads goes to the AI, so think twice about a host with secrets in its
+files. A server that is new wants a terminal in Molo first.
 
 ## Bar widget
 
@@ -87,6 +129,7 @@ panel that searches hosts and tunnels, connects and switches.
 | Shift+Enter | Connect beside the current terminal |
 | Ctrl+Shift+N / Ctrl+Shift+E | New host or tunnel / edit the selected one |
 | Ctrl+Shift+O | Files of the host |
+| Ctrl+Shift+X / Ctrl+Shift+I | Export / import |
 | Ctrl+Shift+T | Same host in a new tab |
 | Ctrl+Shift+D / Ctrl+Shift+S | Split side by side / top and bottom |
 | Ctrl+Shift+arrows | Move between split terminals |
@@ -99,7 +142,7 @@ panel that searches hosts and tunnels, connects and switches.
 
 ## Build
 
-Needs `cmake`, Qt 6 (base, declarative, svg), `libsecret` and `qmltermwidget`. The
+Needs `cmake`, Qt 6 (base, declarative, svg), `libsecret`, `openssl` and `qmltermwidget`. The
 tests also use the `sftp-server` of `openssh`.
 
     bin/build

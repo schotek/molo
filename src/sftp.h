@@ -51,6 +51,8 @@ public:
     bool makeDirectory(const QByteArray &path) override;
     bool rename(const QByteArray &from, const QByteArray &to) override;
     bool remove(const QByteArray &path, bool directory) override;
+    // A piece of a file; more says whether there is something after it.
+    bool read(const QByteArray &path, quint64 from, qsizetype limit, QByteArray *bytes, bool *more);
     // A file or a directory with all that is in it. Without replace, a target
     // that exists is an error; with it, files are overwritten and directories
     // merged. Links inside a directory, and names a computer can't have, are

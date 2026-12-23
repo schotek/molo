@@ -8,7 +8,7 @@ Popup {
     id: dialog
 
     // The host as it was when the dialog opened; its id is empty for a new one.
-    property var host: ({ id: "", label: "", address: "", port: 22, username: "", hasPassword: false, sharedWith: 0, tunnels: 0 })
+    property var host: ({ id: "", label: "", address: "", port: 22, username: "", hasPassword: false, sharedWith: 0, tunnels: 0, ai: false })
     property string message: ""
     property bool rightToLeft: false
 
@@ -23,12 +23,13 @@ Popup {
         userField.text = host.username
         passwordField.text = ""
         everywhere.checked = false
+        aiBox.checked = host.ai
         open()
     }
     function save() {
         message = ""
         backend.saveHost({ id: host.id, label: nameField.text, address: addressField.text,
-                           port: portField.text, username: userField.text },
+                           port: portField.text, username: userField.text, ai: aiBox.checked },
                          passwordField.text, everywhere.visible && everywhere.checked)
     }
 
@@ -109,6 +110,12 @@ Popup {
             Layout.fillWidth: true
             visible: dialog.host.sharedWith > 0 && passwordField.text !== ""
             text: qsTr("Change it for %Ln other hosts with the same login too", "", dialog.host.sharedWith)
+        }
+        CheckBox {
+            id: aiBox
+            objectName: "allowAi"
+            Layout.fillWidth: true
+            text: qsTr("Allow AI to use it (MCP)")
         }
         Label {
             objectName: "dialogMessage"

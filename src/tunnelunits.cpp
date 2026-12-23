@@ -40,7 +40,7 @@ SystemdUnits::SystemdUnits(const QString &program, QObject *parent) : TunnelUnit
 }
 
 bool SystemdUnits::validId(const QString &id) {
-    static const QRegularExpression valid("^[A-Za-z0-9-]{1,64}$");
+    static const QRegularExpression valid("\\A[A-Za-z0-9-]{1,64}\\z");
     return valid.match(id).hasMatch();
 }
 

@@ -6,17 +6,11 @@
 #include <QVariantList>
 #include <functional>
 
+#include "backup.h"
+#include "secrets.h"
 #include "store.h"
 
 class QThread;
-
-// Where passwords go. Tests put a map here instead of the real keyring.
-struct Keyring {
-    std::function<bool(const QString &identity, const QString &label, const QString &password, QString *error)> store;
-    std::function<bool(const QString &identity, QString *error)> clear;
-
-    static Keyring desktop();
-};
 
 // The host list the window shows and edits, and what it runs to connect.
 class Backend : public QObject {
@@ -71,6 +65,16 @@ public:
     Q_INVOKABLE void saveTunnel(const QVariantMap &fields);
     Q_INVOKABLE void removeTunnel(const QString &id);
 
+    // Writes everything to one file, encrypted unless the password is empty.
+    // Answers with exported or failed.
+    Q_INVOKABLE void exportTo(const QString &path, const QString &password);
+    // Reads such a file and holds on to it. Answers with exportOpened, with
+    // exportLocked when it takes a password, or with failed.
+    Q_INVOKABLE void openExport(const QString &path, const QString &password);
+    // Takes in the file that is open. Answers with imported or failed.
+    Q_INVOKABLE void importOpened(bool replace);
+    Q_INVOKABLE void forgetOpened() { m_opened = {}; }
+
 signals:
     void hostsChanged();
     void busyChanged();
@@ -78,6 +82,15 @@ signals:
     void hostRemoved();
     void tunnelSaved(const QString &id);
     void tunnelRemoved();
+    void exported(const QString &path);
+    // hosts, tunnels and passwords: how many. known: how many of the hosts and
+    // tunnels are here already.
+    void exportOpened(const QVariantMap &found);
+    // Wrong when a password was given.
+    void exportLocked(bool wrong);
+    // added, replaced, kept, skipped: how many hosts and tunnels. tunnels: the
+    // ids of the replaced ones.
+    void imported(const QVariantMap &outcome);
     void failed(const QString &message);
 
 private:
@@ -93,6 +106,7 @@ private:
     Store m_store;
     QString m_filter;
     QString m_error;
+    Backup m_opened;
     QFileSystemWatcher m_watcher;
     QTimer m_debounce;
 };

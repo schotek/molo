@@ -51,6 +51,9 @@ int runTunnel(const QString &tunnelId, const QString &program);
 // With progress, stderr also has what ssh -v says, for SshTalk.
 int runSftp(const QString &hostId, const QString &program, bool progress = false);
 
+// Runs one command there, for `molo mcp`. It asks nothing either.
+int runCommand(const QString &hostId, const QString &command, const QString &program);
+
 // ssh runs Molo with the question as its argument and reads the answer from
 // stdout. The keyring answers the first password question; anything else, or a
 // password the server refused, is asked in the terminal.

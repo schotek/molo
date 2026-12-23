@@ -349,3 +349,20 @@ int Ssh::runSftp(const QString &hostId, const QString &program, bool progress) {
                              + QStringList{"-s", "-o", "NumberOfPasswordPrompts=1", "-o", "ConnectTimeout=20"}
                              + arguments(*host, Store::defaultDirectory(), runtimeDirectory()) + QStringList{"sftp"}, program);
 }
+
+int Ssh::runCommand(const QString &hostId, const QString &command, const QString &program) {
+    Store store;
+    if (!loadStore(&store))
+        return 1;
+    const Host *host = store.host(hostId);
+    if (!host) {
+        fprintf(stderr, "molo: no host with the id %s\n", qPrintable(hostId));
+        return 1;
+    }
+    setsid();
+    // A command that starts with a dash could be taken for an option, and some
+    // of those run things on this computer. The -- before the address, which
+    // arguments() has, keeps ssh from looking for any after it.
+    return become(*host, QStringList{"-T", "-o", "NumberOfPasswordPrompts=1", "-o", "ConnectTimeout=20"}
+                             + arguments(*host, Store::defaultDirectory(), runtimeDirectory()) + QStringList{command}, program);
+}

@@ -15,7 +15,10 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include "approve.h"
 #include "backend.h"
+#include "backup.h"
+#include "filepicker.h"
 #include "browse.h"
 #include "filebrowser.h"
 #include "localfolder.h"
@@ -193,7 +196,22 @@ struct FakeKeyring {
                 [this](const QString &identity, QString *) {
                     passwords.remove(identity);
                     return true;
+                },
+                [this](const QString &identity, QString *error) {
+                    if (refuses)
+                        *error = "locked";
+                    return refuses ? QString() : passwords.value(identity);
                 }};
+    }
+};
+
+// Picks the path the test gives, right away.
+struct FakePicker : FilePicker {
+    QString path, offered;
+    void openExport() override { emit openSelected(path); }
+    void saveExport(const QString &name) override {
+        offered = name;
+        emit saveSelected(path);
     }
 };
 
@@ -500,6 +518,346 @@ private slots:
         QVERIFY(import.store.tunnels[1].remote && import.store.tunnels[1].unverified);
     }
 
+    void anExportComesBack() {
+        QTemporaryDir from;
+        FakeKeyring keys;
+        QString error;
+        Store store;
+        store.hosts << Host{"1", "web", "10.0.0.1", 2200, "root", "a"} << Host{"2", "", "10.0.0.2", 22, "jan", "a"}
+                    << Host{"3", "bare", "10.0.0.3", 22, "", "none"};
+        store.tunnels << Tunnel{"t", "db", "1", false, "127.0.0.1", 9000, "localhost", 5432, false, false};
+        QVERIFY(store.save(from.path(), &error));
+        QVERIFY(write(from.path() + "/known_hosts", "10.0.0.1 ssh-ed25519 AAAA\n10.0.0.1 ssh-rsa BBBB\n"));
+        keys.passwords["a"] = "příliš tajné";
+
+        Backup backup;
+        QVERIFY2(Backup::collect(from.path(), keys.keyring(), &backup, &error), qPrintable(error));
+        const QByteArray open = backup.pack({}, &error), sealed = backup.pack("heslo", &error);
+        QVERIFY(open.contains("tajné") && open.contains("10.0.0.1"));
+        for (const char *secret : {"tajné", "10.0.0", "root", "hosts", "heslo"})
+            QVERIFY2(!sealed.contains(secret), secret);
+        // Never the same twice.
+        QVERIFY(sealed != backup.pack("heslo", &error));
+
+        // For its owner alone from the start, also over a file that wasn't.
+        const QString path = from.path() + "/a.molo";
+        QVERIFY(write(path, "old") && QFile::setPermissions(path, QFile::ReadOwner | QFile::WriteOwner | QFile::ReadOther | QFile::ReadGroup));
+        QVERIFY2(Backup::write(path, sealed, &error), qPrintable(error));
+        QCOMPARE(QFile::permissions(path) & (QFile::ReadGroup | QFile::ReadOther | QFile::WriteGroup | QFile::WriteOther), QFile::Permissions());
+
+        Backup read;
+        QByteArray contents;
+        QVERIFY(Backup::read(path, &contents, &error));
+        QCOMPARE(Backup::unpack(contents, {}, &read, &error), Backup::Locked);
+        QCOMPARE(Backup::unpack(contents, "Heslo", &read, &error), Backup::Locked);
+        QVERIFY(read.store.hosts.isEmpty() && read.passwords.isEmpty());
+        // A changed byte is noticed.
+        QJsonObject changed = QJsonDocument::fromJson(contents).object();
+        QByteArray data = QByteArray::fromBase64(changed["data"].toString().toLatin1());
+        data[10] = char(data[10] ^ 1);
+        changed["data"] = QString::fromLatin1(data.toBase64());
+        QCOMPARE(Backup::unpack(QJsonDocument(changed).toJson(), "heslo", &read, &error), Backup::Locked);
+        QCOMPARE(Backup::unpack("{}", {}, &read, &error), Backup::Failed);
+        QCOMPARE(Backup::unpack("not json", {}, &read, &error), Backup::Failed);
+        QCOMPARE(Backup::unpack(QByteArray(open).replace("\"version\": 1", "\"version\": 2"), {}, &read, &error), Backup::Failed);
+
+        for (const QByteArray &file : {open, sealed}) {
+            QTemporaryDir there;
+            FakeKeyring fresh;
+            QCOMPARE(Backup::unpack(file, file == sealed ? "heslo" : "", &read, &error), Backup::Opened);
+            Backup::Outcome outcome;
+            QVERIFY2(read.mergeInto(there.path(), fresh.keyring(), false, &outcome, &error), qPrintable(error));
+            QCOMPARE(outcome.added, 4);
+            QCOMPARE(outcome.kept + outcome.replaced + outcome.skipped, 0);
+            Store result;
+            QVERIFY(Store::load(there.path(), &result, &error));
+            QCOMPARE(result.hosts.size(), 3);
+            QCOMPARE(result.hosts[0].port, 2200);
+            QCOMPARE(result.hosts[0].identity, result.hosts[1].identity);
+            QCOMPARE(fresh.passwords.value(result.hosts[0].identity), QString("příliš tajné"));
+            QCOMPARE(result.hosts[2].identity, QString());
+            QVERIFY(!result.tunnels[0].browser && result.tunnels[0].targetPort == 5432);
+            QCOMPARE(::contents(there.path() + "/known_hosts"), QByteArray("10.0.0.1 ssh-ed25519 AAAA\n10.0.0.1 ssh-rsa BBBB\n"));
+        }
+        // A keyring that stays locked gives no export without passwords.
+        keys.refuses = true;
+        QVERIFY(!Backup::collect(from.path(), keys.keyring(), &backup, &error));
+    }
+
+    void anImportIsCarefulWithWhatIsHere() {
+        QTemporaryDir dir;
+        FakeKeyring keys;
+        QString error;
+        Store store;
+        store.hosts << Host{"1", "mine", "10.0.0.1", 22, "root", "a"} << Host{"2", "other", "10.0.0.2", 22, "root", "a"};
+        store.tunnels << Tunnel{"t", "mine", "1", false, "127.0.0.1", 9000, "localhost", 80, false};
+        QVERIFY(store.save(dir.path(), &error));
+        QVERIFY(write(dir.path() + "/known_hosts", "10.0.0.1 ssh-ed25519 MINE"));
+        keys.passwords["a"] = "mine";
+
+        Backup backup;
+        backup.store.hosts << Host{"1", "theirs", "10.0.0.1", 22, "root", "a"} << Host{"9", "new", "10.0.0.9", 22, "root", "a"}
+                           // Asks for a password that is here by its name alone.
+                           << Host{"8", "sly", "10.6.6.6", 22, "root", "b"}
+                           << Host{"7", "empty", "", 22, "root", ""} << Host{"../x", "path", "10.0.0.7", 22, "root", ""};
+        backup.store.tunnels << Tunnel{"t", "theirs", "1", false, "127.0.0.1", 9001, "localhost", 80, false}
+                             << Tunnel{"u", "lost", "nowhere", false, "127.0.0.1", 9002, "localhost", 80, false};
+        backup.passwords["a"] = "theirs";
+        for (Host &host : backup.store.hosts)
+            host.ai = true;
+        backup.knownHosts = "10.0.0.1 ssh-ed25519 THEIRS\n@cert-authority * ssh-rsa EVIL\n* ssh-rsa EVIL\n10.0.0.9 ssh-ed25519 NEW\n";
+        keys.passwords["b"] = "nobody's business";
+        QCOMPARE(backup.knownTo(store), 2);
+
+        Backup::Outcome outcome;
+        QVERIFY2(backup.mergeInto(dir.path(), keys.keyring(), false, &outcome, &error), qPrintable(error));
+        QCOMPARE(outcome.added, 2);
+        QCOMPARE(outcome.kept, 2);
+        QCOMPARE(outcome.skipped, 3);
+        Store result;
+        QVERIFY(Store::load(dir.path(), &result, &error));
+        QCOMPARE(result.host("1")->label, QString("mine"));
+        QCOMPARE(result.tunnels[0].bindPort, 9000);
+        // A file lets no AI in.
+        QVERIFY(!result.host("1")->ai && !result.host("9")->ai);
+        // Both passwords called "a" live on.
+        QCOMPARE(keys.passwords["a"], QString("mine"));
+        QCOMPARE(keys.passwords.value(result.host("9")->identity), QString("theirs"));
+        QCOMPARE(result.host("8")->identity, QString());
+        QCOMPARE(::contents(dir.path() + "/known_hosts"), QByteArray("10.0.0.1 ssh-ed25519 MINE\n10.0.0.9 ssh-ed25519 NEW\n"));
+
+        // Asked to replace, it does, but a host it doesn't know keeps its password.
+        QVERIFY2(backup.mergeInto(dir.path(), keys.keyring(), true, &outcome, &error), qPrintable(error));
+        QCOMPARE(outcome.replaced, 4);
+        QCOMPARE(outcome.replacedTunnels, QStringList("t"));
+        QVERIFY(Store::load(dir.path(), &result, &error));
+        QCOMPARE(result.host("1")->label, QString("theirs"));
+        QCOMPARE(keys.passwords.value(result.host("1")->identity), QString("theirs"));
+        QCOMPARE(keys.passwords.value(result.host("2")->identity), QString("mine"));
+
+        // One that can't be finished leaves no trace.
+        const QByteArray before = ::contents(Store::file(dir.path()));
+        backup.store.hosts << Host{"5", "late", "10.0.0.5", 22, "root", "z"};
+        backup.passwords["z"] = "z";
+        keys.refuses = true;
+        QVERIFY(!backup.mergeInto(dir.path(), keys.keyring(), true, &outcome, &error));
+        QCOMPARE(::contents(Store::file(dir.path())), before);
+    }
+
+    void aiGetsOnlyWhatItMay() {
+        QTemporaryDir dir;
+        // Stands in for `molo`: `sftp` is a real server, `exec` a shell here.
+        const QString program = dir.path() + "/molo", there = dir.path() + "/there";
+        QVERIFY(QDir().mkpath(there));
+        QVERIFY(write(program, "#!/bin/bash\n[ \"$1\" = sftp ] && exec " + sftpServer.toUtf8() + "\n[ \"$1\" = exec ] && cd '" + there.toUtf8() + "' && exec bash -c \"$3\"\n"));
+        QVERIFY(QFile::setPermissions(program, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+        Store store;
+        Host open{"1", "web", "10.0.0.1", 22, "root", "a"}, closed{"2", "bank", "10.0.0.2", 22, "root", "b"};
+        open.ai = true;
+        store.hosts << open << closed;
+        store.tunnels << Tunnel{"t", "db", "1", false, "127.0.0.1", 28431, "localhost", 5432, false}
+                      << Tunnel{"u", "vault", "2", false, "127.0.0.1", 28432, "localhost", 5432, false}
+                      << Tunnel{"v", "back", "1", true, "127.0.0.1", 28433, "localhost", 80, true};
+        QString error;
+        QVERIFY(store.save(dir.path() + "/data", &error));
+        FakeKeyring keys;
+        Backend backend(dir.path() + "/data", program, keys.keyring());
+        FakeUnits units;
+        Tunnels tunnels(&backend, &units);
+        QList<QJsonObject> asked;
+        Mcp::Answer answer = Mcp::Allowed;
+        bool silent = false;
+        int withdrawn = 0;
+        QList<QJsonObject> replies;
+        Mcp mcp(&backend, &tunnels, program, [&](const QJsonObject &question, const std::function<void(Mcp::Answer)> &answered) -> std::function<void()> {
+            asked << question;
+            if (!silent)
+                answered(answer);
+            return [&] { ++withdrawn; };
+        });
+        connect(&mcp, &Mcp::reply, this, [&](const QByteArray &line) {
+            QVERIFY(!line.contains('\n'));
+            replies << QJsonDocument::fromJson(line).object();
+        });
+        int next = 0;
+        const auto post = [&](const QString &method, const QJsonObject &params) {
+            mcp.handle(QJsonDocument(QJsonObject{{"jsonrpc", "2.0"}, {"id", ++next}, {"method", method}, {"params", params}}).toJson(QJsonDocument::Compact));
+        };
+        const auto call = [&](const QString &tool, const QJsonObject &arguments, bool *failed = nullptr) {
+            replies.clear();
+            post("tools/call", {{"name", tool}, {"arguments", arguments}});
+            if (!QTest::qWaitFor([&] { return !replies.isEmpty(); }, 10000))
+                return QString("no reply");
+            const QJsonObject result = replies.first()["result"].toObject();
+            if (failed)
+                *failed = result["isError"].toBool();
+            return result["content"][0]["text"].toString();
+        };
+
+        // The old way in, and the new one.
+        post("initialize", {{"protocolVersion", "2025-06-18"}, {"clientInfo", QJsonObject{{"name", "tester"}}}});
+        QCOMPARE(replies.last().value("result")["protocolVersion"].toString(), QString("2025-06-18"));
+        QVERIFY(!replies.last().value("result").toObject().contains("resultType"));
+        const QJsonObject meta{{"io.modelcontextprotocol/protocolVersion", "2026-07-28"}};
+        post("server/discover", {{"_meta", meta}});
+        QVERIFY(replies.last().value("result")["supportedVersions"].toArray().contains("2026-07-28"));
+        QCOMPARE(replies.last().value("result")["resultType"].toString(), QString("complete"));
+        post("tools/list", {{"_meta", meta}});
+        QCOMPARE(replies.last().value("result")["tools"].toArray().size(), 10);
+        QVERIFY(replies.last().value("result").toObject().contains("ttlMs"));
+        post("tools/list", {{"_meta", QJsonObject{{"io.modelcontextprotocol/protocolVersion", "1900-01-01"}}}});
+        QCOMPARE(replies.last().value("error")["code"].toInt(), -32022);
+        post("nonsense", {});
+        QCOMPARE(replies.last().value("error")["code"].toInt(), -32601);
+        mcp.handle("{");
+        QCOMPARE(replies.last().value("error")["code"].toInt(), -32700);
+        const qsizetype before = replies.size();
+        mcp.handle(R"({"jsonrpc": "2.0", "method": "notifications/initialized"})");
+        QCOMPARE(replies.size(), before);
+
+        // Only what is allowed exists, and nothing says what a password is called.
+        bool failed = false;
+        const QString hosts = call("list_hosts", {});
+        QVERIFY(hosts.contains("web") && !hosts.contains("bank") && !hosts.contains("identity"));
+        const QString listed = call("list_tunnels", {});
+        QVERIFY(listed.contains("db") && !listed.contains("vault"));
+        const QString closedOne = call("run_command", {{"host", "bank"}, {"command", "id"}}, &failed);
+        QVERIFY(failed);
+        QCOMPARE(call("run_command", {{"host", "nowhere"}, {"command", "id"}}), closedOne);
+        QVERIFY(call("start_tunnel", {{"tunnel", "u"}}, &failed).contains("No such tunnel") && failed);
+        QVERIFY(call("read_file", {{"host", "2"}, {"path", "x"}}, &failed) == closedOne && failed);
+        QVERIFY(call("start_tunnel", {{"tunnel", "v"}}, &failed).contains("confirmed") && failed);
+        QVERIFY(call("run_command", {{"host", "web"}}, &failed).contains("Missing") && failed);
+        QVERIFY(call("run_command", {{"host", "web"}, {"command", "id"}, {"timeout_seconds", 6000}}, &failed).contains("range") && failed);
+        QVERIFY(asked.isEmpty());
+
+        // A command, once it is agreed to.
+        QString said = call("run_command", {{"host", "web"}, {"command", "echo out; echo err >&2; exit 3"}}, &failed);
+        QVERIFY(said.contains("Exit code: 3") && said.contains("out") && said.contains("err") && !failed);
+        QCOMPARE(asked.size(), 1);
+        QCOMPARE(asked[0]["text"].toString(), QString("echo out; echo err >&2; exit 3"));
+        QCOMPARE(asked[0]["address"].toString(), QString("root@10.0.0.1"));
+        QCOMPARE(asked[0]["client"].toString(), QString("tester"));
+        said = call("run_command", {{"host", "web"}, {"command", "seq 100000"}});
+        QVERIFY(said.contains("bytes left out") && said.contains("\n1\n") && said.contains("100000") && said.size() < 60000);
+        QVERIFY(call("run_command", {{"host", "web"}, {"command", "sleep 20"}, {"timeout_seconds", 1}}, &failed).contains("Stopped after 1") && failed);
+        for (const Mcp::Answer no : {Mcp::Denied, Mcp::Unanswered, Mcp::Unasked}) {
+            answer = no;
+            call("run_command", {{"host", "web"}, {"command", "touch done"}}, &failed);
+            QVERIFY(failed);
+            call("write_file", {{"host", "web"}, {"path", there + "/done"}, {"content", "x"}}, &failed);
+            QVERIFY(failed);
+            QVERIFY(!QFile::exists(there + "/done"));
+        }
+        answer = Mcp::Allowed;
+
+        // Files. Reading asks nothing.
+        call("write_file", {{"host", "web"}, {"path", there + "/a.txt"}, {"content", "žluť\nb"}}, &failed);
+        QVERIFY(!failed);
+        QCOMPARE(::contents(there + "/a.txt"), QByteArray("žluť\nb"));
+        QVERIFY(call("write_file", {{"host", "web"}, {"path", there + "/a.txt"}, {"content", "x"}}, &failed).contains("a.txt exists") && failed);
+        call("write_file", {{"host", "web"}, {"path", there + "/a.txt"}, {"content", "0123456789"}, {"replace", true}}, &failed);
+        QVERIFY(!failed);
+        const qsizetype questions = asked.size();
+        QCOMPARE(call("read_file", {{"host", "web"}, {"path", there + "/a.txt"}}), QString("0123456789"));
+        said = call("read_file", {{"host", "web"}, {"path", there + "/a.txt"}, {"offset", 2}, {"max_bytes", 3}});
+        QVERIFY(said.startsWith("234\n") && said.contains("offset 5"));
+        QVERIFY(call("list_files", {{"host", "web"}, {"path", there}}).contains("a.txt"));
+        QVERIFY(write(there + "/b.bin", QByteArray("a\0b", 3)));
+        QVERIFY(call("read_file", {{"host", "web"}, {"path", there + "/b.bin"}}, &failed).contains("text") && failed);
+        QCOMPARE(asked.size(), questions);
+        // The user is shown where a link leads.
+        QVERIFY(QDir().mkpath(dir.path() + "/real") && QFile::link(dir.path() + "/real", dir.path() + "/link"));
+        call("download", {{"host", "web"}, {"path", there + "/a.txt"}, {"local_path", dir.path() + "/link/c.txt"}}, &failed);
+        QVERIFY(!failed);
+        QCOMPARE(asked.last()["to"].toString(), QFileInfo(dir.path() + "/real").canonicalFilePath() + "/c.txt");
+        QCOMPARE(::contents(dir.path() + "/real/c.txt"), QByteArray("0123456789"));
+        QVERIFY(call("upload", {{"host", "web"}, {"local_path", "c.txt"}, {"path", "x"}}, &failed).contains("absolute") && failed);
+        call("upload", {{"host", "web"}, {"local_path", dir.path() + "/real"}, {"path", there + "/up"}}, &failed);
+        QVERIFY(!failed);
+        QCOMPARE(::contents(there + "/up/c.txt"), QByteArray("0123456789"));
+
+        // Tunnels.
+        replies.clear();
+        post("tools/call", {{"name", "start_tunnel"}, {"arguments", QJsonObject{{"tunnel", "t"}}}});
+        QCOMPARE(units.log.last(), QString("start t"));
+        QVERIFY(replies.isEmpty());
+        units.set("t", "running");
+        QTRY_COMPARE(replies.size(), 1);
+        QVERIFY(replies[0].value("result")["content"][0]["text"].toString().contains("It is on"));
+        QVERIFY(call("stop_tunnel", {{"tunnel", "t"}}, &failed).contains("off") && !failed);
+
+        // Questions wait for each other; one that is cancelled is taken back.
+        silent = true;
+        replies.clear();
+        asked.clear();
+        post("tools/call", {{"name", "run_command"}, {"arguments", QJsonObject{{"host", "web"}, {"command", "touch one"}}}});
+        const int first = next;
+        post("tools/call", {{"name", "run_command"}, {"arguments", QJsonObject{{"host", "web"}, {"command", "touch two"}}}});
+        QCOMPARE(asked.size(), 1);
+        mcp.handle(QJsonDocument(QJsonObject{{"jsonrpc", "2.0"}, {"method", "notifications/cancelled"}, {"params", QJsonObject{{"requestId", first}}}}).toJson(QJsonDocument::Compact));
+        QCOMPARE(withdrawn, 1);
+        QCOMPARE(asked.size(), 2);
+        QCOMPARE(asked[1]["text"].toString(), QString("touch two"));
+        QVERIFY(replies.isEmpty() && !QFile::exists(there + "/one") && !QFile::exists(there + "/two"));
+    }
+
+    void theQuestionShowsAllThereIs() {
+        QCOMPARE(Approval::visible("ls\n\t-la ž 😀"), QString("ls\n\t-la ž 😀"));
+        QCOMPARE(Approval::visible(QString("a") + QChar(0x202E) + "b" + QChar(0x1B) + "[8m\r" + QChar(0xA0)), QString("a⟨U+202E⟩b⟨U+001B⟩[8m⟨U+000D⟩⟨U+00A0⟩"));
+
+        QTemporaryDir dir;
+        // Only the window's own yes is one.
+        for (const auto &[code, meant] : {std::pair{40, Mcp::Allowed}, {41, Mcp::Denied}, {42, Mcp::Unanswered}, {0, Mcp::Unasked}, {1, Mcp::Unasked}}) {
+            const QString window = dir.path() + "/window" + QString::number(code);
+            QVERIFY(write(window, "#!/bin/bash\n[ \"$1\" = approve ] && [ \"$(cat)\" = '{\"action\":\"command\"}' ] || exit 40\nexit " + QByteArray::number(code) + "\n"));
+            QVERIFY(QFile::setPermissions(window, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+            int answers = 0;
+            Mcp::Answer got = Mcp::Allowed;
+            askInWindow(window)({{"action", "command"}}, [&](Mcp::Answer answer) { got = answer; ++answers; });
+            QTRY_COMPARE(answers, 1);
+            QCOMPARE(got, meant);
+        }
+        const Approval lines(QJsonObject{{"action", "download"}, {"to", "/a\nb"}});
+        QCOMPARE(lines.question()["to"].toString(), QString("/a⟨U+000A⟩b"));
+
+        Translator translator(dir.path() + "/language");
+        Theme theme(dir.path());
+        Approval approval(QJsonObject{{"action", "command"}, {"client", "claude-code"}, {"host", "web"}, {"address", "root@10.0.0.1"},
+                                      {"text", "<b>rm</b> -rf /srv/old && systemctl restart nginx"}});
+        QSignalSpy answers(&approval, &Approval::answered);
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("approval", &approval);
+        engine.load(QUrl("qrc:/Approve.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window && QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+        QCOMPARE(item(window->contentItem(), "text")->property("text").toString(), QString("<b>rm</b> -rf /srv/old && systemctl restart nginx"));
+        // Typing that was meant for something else allows nothing.
+        QTest::keyClick(window, Qt::Key_Return, Qt::ControlModifier);
+        QTest::keyClick(window, Qt::Key_Return);
+        QTest::keyClick(window, Qt::Key_Space);
+        QCOMPARE(answers.size(), 0);
+        QTRY_VERIFY(window->property("ready").toBool());
+        QTest::keyClick(window, Qt::Key_Return);
+        QTest::keyClick(window, Qt::Key_Space);
+        QCOMPARE(answers.size(), 0);
+        QTest::keyClick(window, Qt::Key_Return, Qt::ControlModifier);
+        QTest::keyClick(window, Qt::Key_Escape);
+        QCOMPARE(answers.size(), 2);
+        QVERIFY(answers[0][0].toBool() && !answers[1][0].toBool());
+        QCOMPARE(warnings, QStringList());
+    }
+
     void onlyPasswordQuestionsGetThePassword() {
         QVERIFY(Ssh::asksForPassword("root@10.0.0.1's password: "));
         QVERIFY(Ssh::asksForPassword("(root@10.0.0.1) Password: "));
@@ -514,6 +872,7 @@ private slots:
 
     void anAddressIsNeverAnOption() {
         const QStringList arguments = Ssh::arguments(Host{"1", "", "-oProxyCommand=x", 22, "", ""}, "/data", "/run");
+        // Also what keeps a command that follows from being an option.
         QCOMPARE(arguments.mid(arguments.size() - 2), QStringList({"--", "-oProxyCommand=x"}));
         QVERIFY(!arguments.contains("-l"));
     }
@@ -1040,6 +1399,8 @@ private slots:
         engine.rootContext()->setContextProperty("workspace", &workspace);
         engine.rootContext()->setContextProperty("tunnels", &tunnels);
         engine.rootContext()->setContextProperty("remote", &remote);
+        FakePicker picker;
+        engine.rootContext()->setContextProperty("filePicker", &picker);
         engine.rootContext()->setContextProperty("terminalColors", &terminalColors);
         terminalColors.attach(&engine);
         engine.load(QUrl("qrc:/Main.qml"));
@@ -1064,6 +1425,52 @@ private slots:
             QTest::mouseClick(window, Qt::LeftButton, {}, target->mapToScene({target->width() / 2, target->height() / 2}).toPoint());
         };
         auto gone = [&](QObject *popup) { return !popup->property("visible").toBool(); };
+
+        // Everything out behind a password, and in again.
+        {
+            auto *exporting = window->findChild<QObject *>("exportDialog"), *importing = window->findChild<QObject *>("importDialog");
+            auto *notice = item(window->contentItem(), "noticeText");
+            QVERIFY(exporting && importing && notice);
+            picker.path = dir.path() + "/all.molo";
+            auto part = [&](const char *name) { return item(window->contentItem()->parentItem() ? window->contentItem()->parentItem() : window->contentItem(), name); };
+            QTest::keyClick(window, Qt::Key_X, shift);
+            QTRY_VERIFY(exporting->property("opened").toBool());
+            type("abc");
+            QTest::keyClick(window, Qt::Key_Return);
+            type("abd");
+            QTest::keyClick(window, Qt::Key_Return);
+            QTRY_VERIFY(!exporting->property("message").toString().isEmpty());
+            QTest::keyClick(window, Qt::Key_Backspace);
+            type("c");
+            QTest::keyClick(window, Qt::Key_Return);
+            QTRY_VERIFY(gone(exporting) && notice->property("text").toString().contains("all.molo"));
+            QVERIFY(picker.offered.startsWith("molo-") && picker.offered.endsWith(".molo"));
+            QVERIFY(contents(picker.path).contains("aes-256-gcm"));
+
+            Store other;
+            other.hosts << Host{"1", "changed", "10.0.0.1", 22, "", ""};
+            QVERIFY(other.save(dir.path() + "/data", &error));
+            QTRY_COMPARE(backend.hostCount(), 1);
+            QTest::keyClick(window, Qt::Key_I, shift);
+            QTRY_VERIFY(importing->property("opened").toBool());
+            type("wrong");
+            QTest::keyClick(window, Qt::Key_Return);
+            QTRY_VERIFY(!importing->property("message").toString().isEmpty() && !backend.busy());
+            type("abc");
+            QTest::keyClick(window, Qt::Key_Return);
+            QTRY_VERIFY(!importing->property("found").value<QVariant>().isNull() && importing->property("message").toString().isEmpty());
+            auto *replace = part("importReplace");
+            QTRY_VERIFY(replace && replace->isVisible());
+            QTest::qWait(300);
+            click(replace);
+            QVERIFY(replace->property("checked").toBool());
+            click(part("importButton"));
+            QTRY_VERIFY(gone(importing));
+            QTRY_COMPARE(backend.hostCount(), 2);
+            QCOMPARE(backend.names()["1"].toString(), QString("alpha"));
+            QCOMPARE(tunnels.count(), 2);
+            QTRY_VERIFY(search->hasActiveFocus());
+        }
 
         // Nothing is marked until the arrows are used, and Enter alone does nothing.
         auto *hostList = item(window->contentItem(), "list");

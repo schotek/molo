@@ -4,7 +4,6 @@
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
-#include <QJsonObject>
 #include <QSaveFile>
 #include <QStandardPaths>
 
@@ -35,33 +34,42 @@ bool Store::load(const QString &directory, Store *store, QString *error) {
         *error = parse.error == QJsonParseError::NoError ? QStringLiteral("not a JSON object") : parse.errorString();
         return false;
     }
-    for (const QJsonValue &value : document["hosts"].toArray()) {
+    *store = fromJson(document.object());
+    return true;
+}
+
+Store Store::fromJson(const QJsonObject &json) {
+    Store store;
+    for (const QJsonValue &value : json["hosts"].toArray()) {
         const QJsonObject o = value.toObject();
-        store->hosts << Host{o["id"].toString(), o["label"].toString(), o["address"].toString(), o["port"].toInt(22),
-                             o["username"].toString(), o["identity"].toString()};
+        store.hosts << Host{o["id"].toString(), o["label"].toString(), o["address"].toString(), o["port"].toInt(22),
+                             o["username"].toString(), o["identity"].toString(), o["ai"].toBool()};
     }
-    for (const QJsonValue &value : document["tunnels"].toArray()) {
+    for (const QJsonValue &value : json["tunnels"].toArray()) {
         const QJsonObject o = value.toObject();
-        store->tunnels << Tunnel{o["id"].toString(), o["label"].toString(), o["host"].toString(),
+        store.tunnels << Tunnel{o["id"].toString(), o["label"].toString(), o["host"].toString(),
                                  o["remote"].toBool(), o["bindAddress"].toString(), o["bindPort"].toInt(),
                                  o["targetAddress"].toString(), o["targetPort"].toInt(), o["unverified"].toBool(),
                                  o["browser"].toBool(true)};
     }
-    return true;
+    return store;
 }
 
-bool Store::save(const QString &directory, QString *error) const {
+QJsonObject Store::toJson() const {
     QJsonArray hostArray;
     for (const Host &h : hosts)
         hostArray << QJsonObject{{"id", h.id}, {"label", h.label}, {"address", h.address}, {"port", h.port},
-                                 {"username", h.username}, {"identity", h.identity}};
+                                 {"username", h.username}, {"identity", h.identity}, {"ai", h.ai}};
     QJsonArray tunnelArray;
     for (const Tunnel &t : tunnels)
         tunnelArray << QJsonObject{{"id", t.id}, {"label", t.label}, {"host", t.host}, {"remote", t.remote},
                                    {"bindAddress", t.bindAddress}, {"bindPort", t.bindPort},
                                    {"targetAddress", t.targetAddress}, {"targetPort", t.targetPort},
                                    {"unverified", t.unverified}, {"browser", t.browser}};
+    return {{"version", 1}, {"hosts", hostArray}, {"tunnels", tunnelArray}};
+}
 
+bool Store::save(const QString &directory, QString *error) const {
     // Addresses and user names are nobody else's business.
     if (!QDir().mkpath(directory)
         || !QFile::setPermissions(directory, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner)) {
@@ -70,7 +78,7 @@ bool Store::save(const QString &directory, QString *error) const {
     }
     QSaveFile output(file(directory));
     output.setDirectWriteFallback(false);
-    const QByteArray json = QJsonDocument(QJsonObject{{"version", 1}, {"hosts", hostArray}, {"tunnels", tunnelArray}}).toJson();
+    const QByteArray json = QJsonDocument(toJson()).toJson();
     if (!output.open(QIODevice::WriteOnly) || output.write(json) != json.size() || !output.commit()) {
         *error = output.errorString();
         return false;

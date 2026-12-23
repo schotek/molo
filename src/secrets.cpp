@@ -47,3 +47,5 @@ bool Secrets::clear(const QString &identity, QString *error) {
     take(failure, error);
     return ok;
 }
+
+Keyring Keyring::desktop() { return {Secrets::store, Secrets::clear, Secrets::lookup}; }

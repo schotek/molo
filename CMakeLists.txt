@@ -13,6 +13,7 @@ endif()
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Network Qml Quick QuickControls2 DBus Test)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(SECRET REQUIRED IMPORTED_TARGET libsecret-1)
+pkg_check_modules(CRYPTO REQUIRED IMPORTED_TARGET libcrypto)
 
 # Everything but main.cpp, shared by the app and the tests, so each source
 # compiles once and a new file in src/ needs no line here.
@@ -21,7 +22,7 @@ list(REMOVE_ITEM molo_sources ${CMAKE_SOURCE_DIR}/src/main.cpp)
 add_library(molo_core STATIC ${molo_sources})
 target_include_directories(molo_core PUBLIC src)
 target_link_libraries(molo_core PUBLIC
-  Qt6::Core Qt6::Gui Qt6::Network Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::DBus PkgConfig::SECRET)
+  Qt6::Core Qt6::Gui Qt6::Network Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::DBus PkgConfig::SECRET PkgConfig::CRYPTO)
 target_compile_options(molo_core PUBLIC -Wall -Wextra)
 
 add_executable(molo src/main.cpp src/resources.qrc)

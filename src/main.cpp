@@ -10,10 +10,12 @@
 #include <QTimer>
 #include <QUrl>
 
+#include "approve.h"
 #include "backend.h"
 #include "cli.h"
 #include "filebrowser.h"
 #include "localfolder.h"
+#include "portalfilepicker.h"
 #include "remote.h"
 #include "terminalcolors.h"
 #include "theme.h"
@@ -23,6 +25,9 @@
 #include "workspace.h"
 
 int main(int argc, char *argv[]) {
+    // A command that has a window.
+    if (argc == 2 && qstrcmp(argv[1], "approve") == 0)
+        return runApproval(argc, argv);
     if (const int code = runCommand(argc, argv); code >= 0)
         return code;
 
@@ -53,6 +58,7 @@ int main(int argc, char *argv[]) {
     SystemdUnits units(QCoreApplication::applicationFilePath());
     Tunnels tunnels(&backend, &units);
     Remote remote;
+    PortalFilePicker filePicker;
     Workspace::registerType();
     FileBrowser::registerType();
     LocalFolder::registerType();
@@ -67,6 +73,7 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("workspace", &workspace);
     engine.rootContext()->setContextProperty("tunnels", &tunnels);
     engine.rootContext()->setContextProperty("remote", &remote);
+    engine.rootContext()->setContextProperty("filePicker", &filePicker);
     terminalColors.attach(&engine);
     engine.rootContext()->setContextProperty("terminalColors", &terminalColors);
     engine.load(QUrl("qrc:/Main.qml"));

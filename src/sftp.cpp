@@ -384,6 +384,55 @@ bool Sftp::remove(const QByteArray &path, bool directory) {
     return simple(Rmdir, string(path));
 }
 
+bool Sftp::read(const QByteArray &path, quint64 from, qsizetype limit, QByteArray *bytes, bool *more) {
+    bytes->clear();
+    *more = false;
+    Reply about;
+    if (!receive(send(Stat, string(path)), &about))
+        return false;
+    if (about.type != Attrs) {
+        failed(about);
+        return false;
+    }
+    Reader attributes(about.body);
+    // Reading a pipe or a device might never end.
+    if (const quint32 kind = attributes.attributes().mode & 0170000; kind != 0 && kind != 0100000) {
+        error = tr("It isn't a file");
+        return false;
+    }
+    QByteArray handle;
+    if (!openHandle(Open, string(path) + number(OpenRead) + number(0), &handle))
+        return false;
+    bool ok = true;
+    // One byte over the limit tells whether there is more.
+    while (ok && bytes->size() <= limit) {
+        const quint32 size = quint32(qMin<qsizetype>(chunk, limit + 1 - bytes->size()));
+        Reply reply;
+        if (!receive(send(Read, string(handle) + number64(from + quint64(bytes->size())) + number(size)), &reply))
+            return false;
+        Reader reader(reply.body);
+        if (reply.type != Data) {
+            ok = reply.type == Status && reader.u32() == 1;
+            if (!ok)
+                failed(reply);
+            break;
+        }
+        const QByteArray got = reader.text();
+        if (!reader.ok || got.isEmpty() || quint32(got.size()) > size) {
+            error = tr("The server doesn't speak SFTP");
+            ok = false;
+            break;
+        }
+        *bytes += got;
+    }
+    const QString why = error;
+    simple(Close, string(handle));
+    error = why;
+    *more = bytes->size() > limit;
+    bytes->truncate(limit);
+    return ok;
+}
+
 bool Sftp::downloadFile(const QByteArray &remote, const QString &local, bool replace, const std::function<void(qint64)> &added) {
     if (!replace && (QFileInfo::exists(local) || QFileInfo(local).isSymLink())) {
         error = tr("%1 exists already").arg(QFileInfo(local).fileName());

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QJsonObject>
 #include <QList>
 #include <QString>
 
@@ -11,6 +12,8 @@ struct Host {
     QString username;
     // Names the password in the keyring; several hosts may share one.
     QString identity;
+    // Whether AI may use it, through `molo mcp`.
+    bool ai = false;
 
     // Termius lets a host go without a name.
     QString name() const { return label.isEmpty() ? address : label; }
@@ -46,4 +49,7 @@ struct Store {
     // never mistaken for "no hosts" and written over.
     static bool load(const QString &directory, Store *store, QString *error);
     bool save(const QString &directory, QString *error) const;
+
+    static Store fromJson(const QJsonObject &json);
+    QJsonObject toJson() const;
 };

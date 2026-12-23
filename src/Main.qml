@@ -28,6 +28,8 @@ ApplicationWindow {
     // What a question about hanging up or deleting was asked for.
     property var pending: null
     property bool leaving: false
+    // Between the export dialog and the one for the file.
+    property string exportPassword: ""
     // What the side lists.
     property bool listsTunnels: false
     // Nothing is, until the arrows go for a row; what is typed picks its first
@@ -163,7 +165,17 @@ ApplicationWindow {
             if (index >= 0)
                 list.positionViewAtIndex(index, ListView.Contain)
         }
-        function onFailed(message) { if (!hostDialog.opened && !tunnelDialog.opened) notice.show(message) }
+        function onFailed(message) { if (!hostDialog.opened && !tunnelDialog.opened && !importDialog.opened) notice.show(message) }
+        function onExported(path) { notice.tell(qsTr("Exported to %1").arg(path)) }
+        function onImported(outcome) {
+            let text = qsTr("Imported. Added: %1, replaced: %2, kept as they were: %3").arg(outcome.added).arg(outcome.replaced).arg(outcome.kept)
+            if (outcome.skipped > 0)
+                text += "\n" + qsTr("Left out, because they make no sense: %1").arg(outcome.skipped)
+            notice.tell(text)
+            for (const tunnel of tunnels.all())
+                if (tunnel.on && outcome.tunnels.includes(tunnel.id))
+                    tunnels.restart(tunnel.id)
+        }
         // One that is on takes the change on right away.
         function onTunnelSaved(id) {
             const saved = tunnels.all().find(tunnel => tunnel.id === id)
@@ -173,6 +185,15 @@ ApplicationWindow {
             if (index >= 0)
                 tunnelList.positionViewAtIndex(index, ListView.Contain)
         }
+    }
+    Connections {
+        target: filePicker
+        function onSaveSelected(path) {
+            backend.exportTo(path, win.exportPassword)
+            win.exportPassword = ""
+        }
+        function onOpenSelected(path) { if (win.free) importDialog.start(path) }
+        function onFailed(message) { notice.show(message) }
     }
     Connections {
         target: remote
@@ -186,13 +207,15 @@ ApplicationWindow {
 
     // The terminal needs the bare keys and Ctrl with a letter, so everything
     // here is on Ctrl+Shift, but for walking the tabs.
-    readonly property bool free: !hostDialog.opened && !tunnelDialog.opened && !nameDialog.opened && !confirm.opened && !help.opened
+    readonly property bool free: !hostDialog.opened && !tunnelDialog.opened && !nameDialog.opened && !exportDialog.opened && !importDialog.opened && !confirm.opened && !help.opened
     readonly property bool open: free && workspace.focusedPane !== 0
     Shortcut { sequence: "Ctrl+Shift+F"; enabled: win.free; onActivated: win.find(false) }
     Shortcut { sequence: "Ctrl+Shift+P"; enabled: win.free; onActivated: win.find(true) }
     Shortcut { sequence: "Ctrl+Shift+N"; enabled: win.free; onActivated: win.addOne() }
     Shortcut { sequence: "Ctrl+Shift+E"; enabled: win.free; onActivated: win.editOne() }
     Shortcut { sequence: "Ctrl+Shift+O"; enabled: win.free; onActivated: win.showFiles() }
+    Shortcut { sequence: "Ctrl+Shift+X"; enabled: win.free; onActivated: exportDialog.open() }
+    Shortcut { sequence: "Ctrl+Shift+I"; enabled: win.free; onActivated: filePicker.openExport() }
     Shortcut { sequence: "Ctrl+Shift+T"; enabled: win.open; onActivated: win.another((id, name) => workspace.openTab(id, name)) }
     Shortcut { sequence: "Ctrl+Shift+D"; enabled: win.open; onActivated: win.another((id, name) => workspace.split(id, name, true)) }
     Shortcut { sequence: "Ctrl+Shift+S"; enabled: win.open; onActivated: win.another((id, name) => workspace.split(id, name, false)) }
@@ -311,6 +334,29 @@ ApplicationWindow {
                         ToolTip.delay: 600
                         ToolTip.text: says
                         onClicked: win.addOne()
+                    }
+                    ToolButton {
+                        objectName: "more"
+                        Layout.preferredWidth: 32
+                        Layout.preferredHeight: 40
+                        Layout.leftMargin: -8
+                        text: "⋮"
+                        font.pixelSize: 20
+                        focusPolicy: Qt.NoFocus
+                        Accessible.name: qsTr("Export and import")
+                        ToolTip.visible: hovered && !moreMenu.visible
+                        ToolTip.delay: 600
+                        ToolTip.text: qsTr("Export and import")
+                        onClicked: moreMenu.open()
+
+                        Menu {
+                            id: moreMenu
+                            objectName: "moreMenu"
+                            y: parent.height
+                            Material.roundedScale: theme.radius
+                            MenuItem { objectName: "exportItem"; text: qsTr("Export…"); onTriggered: exportDialog.open() }
+                            MenuItem { objectName: "importItem"; text: qsTr("Import…"); onTriggered: filePicker.openExport() }
+                        }
                     }
                 }
 
@@ -758,6 +804,7 @@ ApplicationWindow {
                     // What went wrong outside of a dialog.
                     Rectangle {
                         id: notice
+                        objectName: "notice"
                         anchors.horizontalCenter: parent.horizontalCenter
                         anchors.bottom: parent.bottom
                         anchors.bottomMargin: 16
@@ -765,11 +812,16 @@ ApplicationWindow {
                         height: noticeText.height + 24
                         visible: noticeText.text !== ""
                         color: theme.background
-                        border.color: theme.colors.red || theme.accent
+                        border.color: good ? theme.accent : theme.colors.red || theme.accent
                         radius: theme.radius
-                        function show(message) { noticeText.text = message }
+                        property bool good: false
+                        function show(message) { good = false; noticeText.text = message }
+                        // Good news doesn't wait to be clicked away.
+                        function tell(message) { good = true; noticeText.text = message; goodbye.restart() }
+                        Timer { id: goodbye; interval: 10000; onTriggered: if (notice.good) noticeText.text = "" }
                         Label {
                             id: noticeText
+                            objectName: "noticeText"
                             anchors.centerIn: parent
                             width: Math.min(implicitWidth, area.width - 64)
                             wrapMode: Text.Wrap
@@ -801,6 +853,24 @@ ApplicationWindow {
         onRemoveRequested: tunnel => win.ask(
             qsTr("Delete the tunnel %1? This can't be undone.").arg(tunnel.label || tunnel.bindPort),
             qsTr("Delete"), () => { tunnelDialog.close(); tunnels.stop(tunnel.id); backend.removeTunnel(tunnel.id) })
+    }
+
+    ExportDialog {
+        id: exportDialog
+        objectName: "exportDialog"
+        rightToLeft: win.rightToLeft
+        onClosed: win.focusPane()
+        onAccepted: password => {
+            win.exportPassword = password
+            filePicker.saveExport("molo-" + new Date().toISOString().slice(0, 10) + ".molo")
+        }
+    }
+
+    ImportDialog {
+        id: importDialog
+        objectName: "importDialog"
+        rightToLeft: win.rightToLeft
+        onClosed: win.focusPane()
     }
 
     NameDialog {
@@ -915,6 +985,7 @@ ApplicationWindow {
                     { keys: "Ctrl+Shift+N", action: qsTr("New host or tunnel") },
                     { keys: "Ctrl+Shift+E", action: qsTr("Edit the selected host or tunnel") },
                     { keys: "Ctrl+Shift+O", action: qsTr("Files of the host") },
+                    { keys: "Ctrl+Shift+X / I", action: qsTr("Export / import") },
                     { keys: "Ctrl+Shift+T", action: qsTr("Same host in a new tab") },
                     { keys: "Ctrl+Shift+D", action: qsTr("Split side by side") },
                     { keys: "Ctrl+Shift+S", action: qsTr("Split top and bottom") },
