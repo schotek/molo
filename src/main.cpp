@@ -15,6 +15,7 @@
 #include "backend.h"
 #include "cli.h"
 #include "filebrowser.h"
+#include "hostkeys.h"
 #include "localfolder.h"
 #include "portalfilepicker.h"
 #include "preferences.h"
@@ -59,6 +60,7 @@ int main(int argc, char *argv[]) {
     Backend backend;
     Preferences preferences;
     Availability availability(&backend);
+    HostKeys hostKeys(&backend);
     Workspace workspace;
     SystemdUnits units(QCoreApplication::applicationFilePath());
     Tunnels tunnels(&backend, &units);
@@ -78,6 +80,7 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("backend", &backend);
     engine.rootContext()->setContextProperty("preferences", &preferences);
     engine.rootContext()->setContextProperty("availability", &availability);
+    engine.rootContext()->setContextProperty("hostKeys", &hostKeys);
     engine.rootContext()->setContextProperty("workspace", &workspace);
     engine.rootContext()->setContextProperty("tunnels", &tunnels);
     engine.rootContext()->setContextProperty("remote", &remote);

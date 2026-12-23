@@ -16,6 +16,7 @@ Item {
     signal menuRequested()
 
     readonly property bool live: loader.item !== null && loader.item.running
+    readonly property bool keyChanged: !entry.files && !live && loader.item !== null && loader.item.keyChanged
     readonly property bool wantsFocus: entry.focused
 
     objectName: "pane-" + entry.id
@@ -38,8 +39,9 @@ Item {
         else if (live)
             loader.item.focusTerminal()
         else
-            reconnectButton.forceActiveFocus()
+            focusButton()
     }
+    function focusButton() { (keyChanged ? keyButton : reconnectButton).forceActiveFocus() }
     function copy() { if (!entry.files) loader.item.copy() }
     function paste() { if (!entry.files) loader.item.paste() }
     function typePassword() { if (!entry.files && live) loader.item.typePassword() }
@@ -60,7 +62,7 @@ Item {
             hostName: frame.shell.hostName(frame.entry.host, frame.entry.name)
             onEntered: workspace.focusPane(frame.entry.id)
             onMenuRequested: frame.menuRequested()
-            onEnded: if (hasKeyboard) reconnectButton.forceActiveFocus()
+            onEnded: if (hasKeyboard) frame.focusButton()
         }
     }
     Component {
@@ -110,7 +112,7 @@ Item {
 
                 Label {
                     Layout.fillWidth: true
-                    text: qsTr("Disconnected")
+                    text: frame.keyChanged ? qsTr("The server's key has changed") : qsTr("Disconnected")
                     elide: Text.ElideRight
                 }
                 Button {
@@ -120,7 +122,17 @@ Item {
                     onClicked: frame.closeRequested()
                 }
                 AccentButton {
+                    id: keyButton
+                    objectName: "checkKey"
+                    visible: frame.keyChanged
+                    enabled: !hostKeys.busy
+                    text: hostKeys.busy ? qsTr("Asking the server…") : qsTr("Check the key…")
+                    onClicked: hostKeys.look(frame.entry.host)
+                }
+                AccentButton {
                     id: reconnectButton
+                    // It would only end the same way.
+                    visible: !frame.keyChanged
                     text: qsTr("Connect again")
                     onClicked: frame.reconnect()
                 }

@@ -37,6 +37,7 @@ public:
 
     QVariantList hosts() const;
     const Store &store() const { return m_store; }
+    QString directory() const { return m_directory; }
     // Whether the text has every word of the filter.
     bool matches(const QString &text) const;
     int hostCount() const { return int(m_store.hosts.size()); }

@@ -72,6 +72,11 @@ closed one says that a tunnel in it is on, and a red one that it has failed.
 While a host is connecting, its place in the window says how far it is. That
 makes way as soon as ssh asks or reports something.
 
+When a server shows another key than the one it is known by, ssh refuses to connect. `Check the
+key…` under the terminal then shows both fingerprints, and trusts the new key once you agree. That
+is right after a server was reinstalled; if you don't know why the key changed, compare it on the
+server first. Only the key you were shown is taken on, and only in Molo's own `known_hosts`.
+
 Terminals of one host share a connection, so only the first one logs in. It
 stays open for a minute after the last one closes.
 

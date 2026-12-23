@@ -38,8 +38,10 @@ QStringList SshTalk::take(const QByteArray &bytes, QByteArray *text) {
         const QByteArray line = m_line.mid(from, end + 1 - from);
         if (const QString begins = phase(line); !begins.isEmpty())
             phases << begins;
-        else if (!chatter(line))
+        else if (!chatter(line)) {
             *text += line;
+            m_keyChanged |= line.startsWith("Host key for ") && line.contains(" has changed and you have requested strict checking");
+        }
     }
     m_line.remove(0, from);
     return phases;

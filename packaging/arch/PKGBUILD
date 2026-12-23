@@ -3,7 +3,7 @@
 # Build GitHub's master:        makepkg -si
 # Build this checkout's HEAD:   MOLO_SOURCE="git+file://$(git rev-parse --show-toplevel)" makepkg -si
 pkgname=molo
-pkgver=0.3.0
+pkgver=0.4.0
 pkgrel=1
 pkgdesc="SSH hosts, terminals, files and tunnels for Omarchy"
 arch=('x86_64' 'aarch64')

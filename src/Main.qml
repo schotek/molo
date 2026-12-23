@@ -212,6 +212,20 @@ ApplicationWindow {
     }
 
     Binding { target: tunnels; property: "closedFolders"; value: preferences.closedTunnelFolders }
+    Connections {
+        target: hostKeys
+        function reconnect(host) {
+            for (let i = 0; i < panes.count; ++i) {
+                const item = panes.itemAt(i)
+                if (item && item.entry.host === host && item.keyChanged)
+                    item.reconnect()
+            }
+        }
+        function onFound(key) { keyDialog.show(key, win.hostName(key.host, key.name)) }
+        function onUnchanged(host) { reconnect(host) }
+        function onTrusted(host) { reconnect(host) }
+        function onFailed(message) { notice.show(message) }
+    }
     Binding { target: availability; property: "active"; value: preferences.showAvailability && win.active }
     Connections {
         target: preferences
@@ -271,7 +285,7 @@ ApplicationWindow {
 
     // The terminal needs the bare keys and Ctrl with a letter, so everything
     // here is on Ctrl+Shift, but for walking the tabs.
-    readonly property bool free: !hostDialog.opened && !tunnelDialog.opened && !nameDialog.opened && !exportDialog.opened && !importDialog.opened && !confirm.opened && !help.opened && !settingsDialog.opened
+    readonly property bool free: !hostDialog.opened && !tunnelDialog.opened && !nameDialog.opened && !exportDialog.opened && !importDialog.opened && !confirm.opened && !help.opened && !settingsDialog.opened && !keyDialog.opened
     readonly property bool open: free && workspace.focusedPane !== 0
     Shortcut { sequence: "Ctrl+Shift+F"; enabled: win.free; onActivated: win.find(false) }
     Shortcut { sequence: "Ctrl+Shift+P"; enabled: win.free; onActivated: win.find(true) }
@@ -1186,6 +1200,13 @@ ApplicationWindow {
                         () => backend.renameFolder(folder, ""))
             }
         }
+    }
+
+    KeyDialog {
+        id: keyDialog
+        objectName: "keyDialog"
+        rightToLeft: win.rightToLeft
+        onClosed: win.focusPane()
     }
 
     SettingsDialog {

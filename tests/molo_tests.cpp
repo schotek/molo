@@ -30,6 +30,7 @@
 #include "store.h"
 #include "terminalcolors.h"
 #include "theme.h"
+#include "hostkeys.h"
 #include "preferences.h"
 #include "remote.h"
 #include "serverstats.h"
@@ -1324,6 +1325,88 @@ private slots:
         QTRY_COMPARE(ids(), (QStringList{"y", "x", "z"}));
     }
 
+    void aChangedServerKeyIsTakenOnWhenAgreed() {
+        // A server of our own, on this computer only.
+        QTemporaryDir dir;
+        const QString data = dir.filePath("data"), knownHosts = data + "/known_hosts";
+        const auto keygen = [&](const QString &name, const QString &type) {
+            return QProcess::execute("ssh-keygen", {"-q", "-t", type, "-N", "", "-f", dir.filePath(name)}) == 0;
+        };
+        QVERIFY(keygen("old", "ecdsa") && keygen("new", "ecdsa") && keygen("other", "ed25519"));
+        const auto key = [&](const char *name) { return contents(dir.filePath(name) + ".pub").split(' ').mid(0, 2).join(' '); };
+        int port = 0;
+        {
+            QTcpServer probe;
+            QVERIFY(probe.listen(QHostAddress::LocalHost));
+            port = probe.serverPort();
+        }
+        QVERIFY(write(dir.filePath("config"), "Port " + QByteArray::number(port) + "\nListenAddress 127.0.0.1\nHostKey " + dir.filePath("other").toUtf8()
+                                                  + "\nHostKey " + dir.filePath("new").toUtf8() + "\nPidFile none\nUsePAM no\nStrictModes no\n"));
+        QProcess server;
+        server.start("/usr/bin/sshd", {"-D", "-e", "-f", dir.filePath("config")});
+        QVERIFY(server.waitForStarted());
+        const auto up = [&] {
+            QTcpSocket socket;
+            socket.connectToHost(QHostAddress::LocalHost, quint16(port));
+            return socket.waitForConnected(200);
+        };
+        QTRY_VERIFY(up());
+
+        Store store;
+        store.hosts << Host{"1", "mine", "127.0.0.1", port, "nobody", ""} << Host{"2", "gone", "127.0.0.1", 1, "nobody", ""};
+        QString error;
+        QVERIFY(store.save(data, &error));
+        const QByteArray name = "[127.0.0.1]:" + QByteArray::number(port);
+        const QByteArray before = "10.0.0.9 " + key("other") + "\n" + name + ' ' + key("old") + "\n@revoked * " + key("old") + "\n10.0.0.8 " + key("other");
+        QVERIFY(write(knownHosts, before));
+
+        FakeKeyring keys;
+        Backend backend(data, "molo", keys.keyring());
+        HostKeys hostKeys(&backend);
+        QSignalSpy found(&hostKeys, &HostKeys::found), unchanged(&hostKeys, &HostKeys::unchanged), trusted(&hostKeys, &HostKeys::trusted),
+            failed(&hostKeys, &HostKeys::failed);
+        // Nothing was shown, so there is nothing to agree to.
+        hostKeys.trust();
+        QVERIFY(!hostKeys.busy());
+        hostKeys.look("1");
+        QTRY_COMPARE_WITH_TIMEOUT(found.size() + failed.size() + unchanged.size(), 1, 20000);
+        QCOMPARE(found.size(), 1);
+        const QVariantMap shown = found[0][0].toMap();
+        const auto print = [&](const char *name) {
+            QProcess tool;
+            tool.start("ssh-keygen", {"-lf", dir.filePath(name) + ".pub"});
+            tool.waitForFinished();
+            return QString::fromUtf8(tool.readAll()).split(' ').value(1);
+        };
+        // The kind that was known, not another one the server has as well.
+        QCOMPARE(shown["type"].toString(), QString("ecdsa-sha2-nistp256"));
+        QCOMPARE(shown["fingerprint"].toString(), print("new"));
+        QCOMPARE(shown["known"].toList().size(), 1);
+        QCOMPARE(shown["known"].toList()[0].toMap()["fingerprint"].toString(), print("old"));
+        // Looking changes nothing, and neither does turning it down.
+        QCOMPARE(contents(knownHosts), before);
+        hostKeys.forget();
+        hostKeys.trust();
+        QVERIFY(!hostKeys.busy());
+
+        hostKeys.look("1");
+        QTRY_COMPARE_WITH_TIMEOUT(found.size(), 2, 20000);
+        hostKeys.trust();
+        QTRY_COMPARE(trusted.size(), 1);
+        QCOMPARE(contents(knownHosts), "10.0.0.9 " + key("other") + "\n@revoked * " + key("old") + "\n10.0.0.8 " + key("other") + '\n' + name + ' ' + key("new") + '\n');
+        QCOMPARE(QFile::permissions(knownHosts) & (QFile::ReadGroup | QFile::ReadOther), QFile::Permissions());
+        hostKeys.look("1");
+        QTRY_COMPARE_WITH_TIMEOUT(unchanged.size(), 1, 20000);
+
+        hostKeys.look("2");
+        QTRY_COMPARE_WITH_TIMEOUT(failed.size(), 1, 20000);
+        // It never came to a login.
+        server.kill();
+        server.waitForFinished();
+        const QByteArray said = server.readAllStandardError();
+        QVERIFY2(!said.contains("Accepted"), said.constData());
+    }
+
     void hostsAreAvailableOrNot() {
         QTemporaryDir dir;
         QTcpServer answers, closed;
@@ -1469,7 +1552,9 @@ private slots:
         QCOMPARE(text, QByteArray("Permission denied, please try again.\r\n"));
         QVERIFY(talk.holds());
         QCOMPARE(talk.flush(), QByteArray("wait"));
-        QVERIFY(!talk.holds());
+        QVERIFY(!talk.holds() && !talk.keyChanged());
+        talk.take("Host key for 1.2.3.4 has changed and you have requested strict checking.\r\n", &text);
+        QVERIFY(talk.keyChanged() && text.contains("Host key for"));
     }
 
     void filesGoThereAndBack() {
@@ -1596,7 +1681,7 @@ private slots:
         // or until it is hung up.
         QVERIFY(write(program, "#!/bin/bash\n[ \"$1\" = sftp ] && exec " + sftpServer.toUtf8() + "\n"
                                "if [ \"$1\" = stats ]; then echo molo-stats; echo cores 2; for i in 1 2 3 4 5 6 7 8 9; do echo @; echo \"cpu $((i * 95)) 0 0 $((i * 5)) 0 0 0 0\"; echo load 1 2 3 4; echo MemTotal: 100 kB; echo MemAvailable: 60 kB; echo /dev/x 10 5 5 50% /; echo .; sleep 1; done; exit; fi\n"
-                               "log='" + log.toUtf8() + "'\ntrap 'echo \"hup $2\" >> \"$log\"; exit' HUP\necho \"$1 $2\" >> \"$log\"\nprintf '\\033]2;molo:login:password\\007'; sleep 0.6; printf '\\033]2;molo:ready\\007'\n"
+                               "log='" + log.toUtf8() + "'\nif [ -e '" + dir.path().toUtf8() + "/changed' ]; then echo \"changed $2\" >> \"$log\"; echo WARNING; printf '\\033]2;molo:changed\\007'; sleep 0.2; exit 255; fi\ntrap 'echo \"hup $2\" >> \"$log\"; exit' HUP\necho \"$1 $2\" >> \"$log\"\nprintf '\\033]2;molo:login:password\\007'; sleep 0.6; printf '\\033]2;molo:ready\\007'\n"
                                "echo READY-$2\nwhile read -r line; do echo \"$2 typed $line\" >> \"$log\"; [ \"$line\" = bye ] && exit; done\n"));
         QVERIFY(QFile::setPermissions(program, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
         auto logged = [&] { QFile f(log); return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()) : QString(); };
@@ -1624,6 +1709,12 @@ private slots:
         ServerStats::registerType();
 
         Preferences preferences(dir.path() + "/molo.conf");
+        // A server that shows a made-up key, and asks nothing on the way.
+        const QString fakeSsh = dir.path() + "/ssh";
+        QVERIFY(write(fakeSsh, "#!/bin/bash\n[ \"$1\" = -G ] && { echo hostname 10.0.0.1; echo port 22; exit; }\n"
+                               "for a; do case \"$a\" in UserKnownHostsFile=*) echo '10.0.0.1 ssh-ed25519 TkVX' > \"$(cut -d'\"' -f2 <<< \"$a\")\"; break;; esac; done\nexit 255\n"));
+        QVERIFY(QFile::setPermissions(fakeSsh, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+        HostKeys hostKeys(&backend, fakeSsh);
         // Knows the way to nobody, so nothing goes out from the test.
         Availability availability(&backend, "false");
         TerminalColors terminalColors(&theme);
@@ -1638,6 +1729,7 @@ private slots:
         engine.rootContext()->setContextProperty("backend", &backend);
         engine.rootContext()->setContextProperty("preferences", &preferences);
         engine.rootContext()->setContextProperty("availability", &availability);
+        engine.rootContext()->setContextProperty("hostKeys", &hostKeys);
         engine.rootContext()->setContextProperty("workspace", &workspace);
         engine.rootContext()->setContextProperty("tunnels", &tunnels);
         engine.rootContext()->setContextProperty("remote", &remote);
@@ -1993,6 +2085,44 @@ private slots:
         backend.moveHost("1", "");
         QTRY_VERIFY(!item(window->contentItem(), "tunnelFolder-Work"));
         QVERIFY(QMetaObject::invokeMethod(window, "unmark"));
+
+        // A server with another key than before: it is shown, and taken on only
+        // when agreed.
+        {
+            auto *keyDialog = window->findChild<QObject *>("keyDialog");
+            QVERIFY(keyDialog);
+            const QString knownHosts = dir.path() + "/data/known_hosts", changed = dir.path() + "/changed";
+            QVERIFY(write(knownHosts, "10.0.0.1 ssh-ed25519 T0xE\n") && write(changed, ""));
+            emit remote.requested("1");
+            QTRY_VERIFY(logged().contains("changed 1\n"));
+            const int refused = workspace.focusedPane();
+            auto frame = [&] { return item(window->contentItem(), "pane-" + QString::number(refused)); };
+            QTRY_VERIFY(frame() && item(frame(), "checkKey") && item(frame(), "checkKey")->isVisible());
+            QTRY_VERIFY(item(frame(), "checkKey")->hasActiveFocus());
+            QTest::keyClick(window, Qt::Key_Return);
+            QTRY_VERIFY(keyDialog->property("opened").toBool());
+            // Enter alone agrees to nothing.
+            QTest::keyClick(window, Qt::Key_Return);
+            QTRY_VERIFY(gone(keyDialog));
+            QCOMPARE(contents(knownHosts), QByteArray("10.0.0.1 ssh-ed25519 T0xE\n"));
+            QTRY_VERIFY(item(frame(), "checkKey")->hasActiveFocus());
+            click(item(frame(), "checkKey"));
+            QTRY_VERIFY(keyDialog->property("opened").toBool());
+            QTest::qWait(300);
+            QVERIFY(QFile::remove(changed));
+            const auto connections = logged().count("connect 1\n");
+            click(item(window->contentItem(), "trustKey"));
+            QTRY_COMPARE(logged().count("connect 1\n"), connections + 1);
+            QCOMPARE(contents(knownHosts), QByteArray("10.0.0.1 ssh-ed25519 TkVX\n"));
+            QTRY_VERIFY(terminal(refused) && terminal(refused)->hasActiveFocus());
+            QVERIFY(!item(frame(), "checkKey")->isVisible());
+            QTest::qWait(900);
+            type("bye");
+            QTest::keyClick(window, Qt::Key_Return);
+            QTRY_VERIFY(item(frame(), "ended")->isVisible());
+            QTest::keyClick(window, Qt::Key_W, shift);
+            QTRY_VERIFY(!frame());
+        }
 
         // The widget asks for a host that is open: no second one.
         emit remote.requested("2");

@@ -14,7 +14,10 @@ public:
     bool holds() const { return !m_line.isEmpty(); }
     // Lets go of it, unless it is ssh talking about itself.
     QByteArray flush();
+    // Whether ssh turned back because the server's key isn't the known one.
+    bool keyChanged() const { return m_keyChanged; }
 
 private:
     QByteArray m_line;
+    bool m_keyChanged = false;
 };

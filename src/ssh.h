@@ -45,7 +45,8 @@ bool echoes(const QString &prompt);
 // `molo connect <id>`: becomes ssh, with Molo itself as its askpass. Returns
 // only when that fails.
 // With progress, it also says how far it is, as titles of the terminal:
-// "molo:" and a phase of SshTalk's, or "molo:says" before anything to read.
+// "molo:" and a phase of SshTalk's, "molo:says" before anything to read, or
+// "molo:changed" at the end when the server has another key than before.
 int connect(const QString &hostId, const QString &program, bool progress = false);
 // `molo tunnel run <id>`: the same, for a tunnel.
 int runTunnel(const QString &tunnelId, const QString &program);

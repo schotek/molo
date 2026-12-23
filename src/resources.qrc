@@ -15,6 +15,7 @@
         <file alias="TerminalPane.qml">TerminalPane.qml</file>
         <file alias="FolderRow.qml">FolderRow.qml</file>
         <file alias="HostMenu.qml">HostMenu.qml</file>
+        <file alias="KeyDialog.qml">KeyDialog.qml</file>
         <file alias="SettingsDialog.qml">SettingsDialog.qml</file>
         <file alias="TerminalMenu.qml">TerminalMenu.qml</file>
         <file alias="StatsBar.qml">StatsBar.qml</file>

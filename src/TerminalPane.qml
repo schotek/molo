@@ -9,6 +9,8 @@ Rectangle {
     required property string hostId
     required property string hostName
     property alias running: session.alive
+    // It ended because the server has another key than before.
+    property alias keyChanged: session.keyChanged
     readonly property bool hasKeyboard: terminal.activeFocus
 
     signal ended()
@@ -42,7 +44,11 @@ Rectangle {
             // titles after that are the server's, whatever they say.
             property string phase: ""
             property bool waiting: true
+            property bool keyChanged: false
             onTitleChanged: {
+                // Comes after ssh's warning, and never once logged in.
+                if (title === "molo:changed" && phase !== "ready")
+                    keyChanged = true
                 if (!waiting || !title.startsWith("molo:"))
                     return
                 phase = title.slice(5)

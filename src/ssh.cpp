@@ -271,6 +271,11 @@ int runWithProgress(const Host &host, const QStringList &arguments, const QStrin
     pollfd rest{ends[0], POLLIN, 0};
     while (waits[0].fd >= 0 && poll(&rest, 1, 0) > 0 && (rest.revents & POLLIN) && hear()) {}
     pass(talk.flush());
+    if (talk.keyChanged()) {
+        tell(STDERR_FILENO, "changed");
+        // The terminal takes a moment to pass a title on, and stops at the end.
+        usleep(150000);
+    }
     return WIFEXITED(status) ? WEXITSTATUS(status) : 255;
 }
 
