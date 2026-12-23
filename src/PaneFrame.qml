@@ -3,12 +3,14 @@ import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
 
-// A terminal in its place in the window, with the bar that shows once its ssh
-// has ended.
+// A terminal or a host's files in its place in the window. Under a terminal, a
+// bar shows once its ssh has ended.
 Item {
     id: frame
 
     required property var entry
+    // The window, for what files need to ask.
+    required property var shell
     // Asks before it cuts a live connection.
     signal closeRequested()
 
@@ -27,17 +29,45 @@ Item {
     Component.onCompleted: if (wantsFocus) takeFocus()
 
     function takeFocus() {
-        if (live)
+        // Not there yet: it takes the focus once it is.
+        if (!loader.item)
+            return
+        if (entry.files)
+            loader.item.takeFocus()
+        else if (live)
             loader.item.focusTerminal()
         else
             reconnectButton.forceActiveFocus()
     }
-    function copy() { loader.item.copy() }
-    function paste() { loader.item.paste() }
+    function copy() { if (!entry.files) loader.item.copy() }
+    function paste() { if (!entry.files) loader.item.paste() }
     function reconnect() {
+        if (entry.files) {
+            loader.item.refresh()
+            return
+        }
         loader.active = false
         loader.active = true
         takeFocus()
+    }
+
+    Component {
+        id: terminalComponent
+        TerminalPane {
+            hostId: frame.entry.host
+            onEntered: workspace.focusPane(frame.entry.id)
+            onEnded: if (hasKeyboard) reconnectButton.forceActiveFocus()
+        }
+    }
+    Component {
+        id: filesComponent
+        FilesPane {
+            hostId: frame.entry.host
+            hostName: frame.shell.hostName(frame.entry.host, frame.entry.name)
+            shell: frame.shell
+            onEntered: workspace.focusPane(frame.entry.id)
+            onTerminalRequested: workspace.show(frame.entry.host, hostName)
+        }
     }
 
     ColumnLayout {
@@ -56,11 +86,8 @@ Item {
             id: loader
             Layout.fillWidth: true
             Layout.fillHeight: true
-            sourceComponent: TerminalPane {
-                hostId: frame.entry.host
-                onEntered: workspace.focusPane(frame.entry.id)
-                onEnded: if (hasKeyboard) reconnectButton.forceActiveFocus()
-            }
+            onLoaded: if (frame.entry.files && frame.wantsFocus) frame.takeFocus()
+            sourceComponent: frame.entry.files ? filesComponent : terminalComponent
         }
 
         // Under the terminal, so what ssh said last stays readable.
@@ -68,7 +95,7 @@ Item {
             objectName: "ended"
             Layout.fillWidth: true
             Layout.preferredHeight: 56
-            visible: !frame.live
+            visible: !frame.live && !frame.entry.files
             color: Qt.alpha(theme.accent, 0.12)
 
             RowLayout {

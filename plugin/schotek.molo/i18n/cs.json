@@ -13,6 +13,7 @@
   "none": "Nic neodpovídá",
   "empty": "Zatím žádné hosty. Přidej je v Molu.",
   "connecting": "Připojuji…",
+  "retrying": "Spadlo, připojuji znovu…",
   "failed": "Spojení selhalo",
   "unverified": "směr neověřen, spusť v Molu"
 }

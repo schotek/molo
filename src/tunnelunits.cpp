@@ -20,7 +20,6 @@ const QString manager = QStringLiteral("org.freedesktop.systemd1.Manager");
 const QString prefix = QStringLiteral("molo-tunnel-");
 
 QString unitName(const QString &tunnel) { return prefix + tunnel + ".service"; }
-QString logFile(const QString &tunnel) { return Ssh::runtimeDirectory() + "/tunnel-" + tunnel + ".log"; }
 
 } // namespace
 
@@ -77,8 +76,12 @@ void SystemdUnits::refresh() {
             const QString tunnel = name.mid(prefix.size()).chopped(int(qstrlen(".service")));
             if (active == "active")
                 now[tunnel] = "running";
+            // The next try will only put it away.
+            else if (sub.startsWith("auto-restart")
+                     && (!QFile::exists(Ssh::tunnelFile(tunnel, "up")) || Ssh::isFinal(Ssh::lastWords(tunnel))))
+                now[tunnel] = "failed";
             else if (active == "activating" || active == "reloading")
-                now[tunnel] = "starting";
+                now[tunnel] = QFile::exists(Ssh::tunnelFile(tunnel, "up")) ? "retrying" : "starting";
             else if (active == "failed")
                 now[tunnel] = "failed";
         }
@@ -115,6 +118,9 @@ void SystemdUnits::start(const QString &tunnel) {
         emit refused(tunnel, "cannot create " + Ssh::runtimeDirectory());
         return;
     }
+    // Nothing of the last time counts.
+    for (const char *kind : {"log", "tried", "up"})
+        QFile::remove(Ssh::tunnelFile(tunnel, kind));
     QStringList command{"systemd-run", "--user", "--quiet", "--no-block", "--unit=" + unitName(tunnel),
                         "--description=Molo tunnel " + tunnel,
                         // ssh reports once it is logged in and listening.
@@ -122,18 +128,29 @@ void SystemdUnits::start(const QString &tunnel) {
                         // ssh ends with the same error whether it is asked to stop or loses the
                         // connection. Killed, a stop can be told from a failure.
                         "--property=KillSignal=SIGKILL", "--property=SuccessExitStatus=SIGKILL",
-                        "--property=StandardOutput=null", "--property=StandardError=truncate:" + logFile(tunnel)};
+                        // One that was up comes back by itself, after a sleep or a
+                        // dropped network, less and less eagerly. `molo tunnel run`
+                        // ends with this code when trying again makes no sense.
+                        "--property=Restart=on-failure",
+                        "--property=RestartPreventExitStatus=" + QString::number(Ssh::giveUpCode),
+                        "--property=RestartSec=3", "--property=RestartSteps=6", "--property=RestartMaxDelaySec=60",
+                        "--property=StartLimitIntervalSec=0",
+                        "--property=StandardOutput=null",
+                        "--property=StandardError=append:" + Ssh::tunnelFile(tunnel, "log")};
     if (const QString data = qEnvironmentVariable("MOLO_DATA_DIR"); !data.isEmpty())
         command << "--setenv=MOLO_DATA_DIR=" + data;
     command << "--" << m_program << "tunnel" << "run" << tunnel;
     // A failed service stays around under its name until it is let go.
-    run({"systemctl", "--user", "reset-failed", unitName(tunnel)}, [=](int, const QString &) {
-        run(command, [=](int code, const QString &output) {
-            if (code == 0)
-                emit started(tunnel);
-            else
-                emit refused(tunnel, output);
-            m_debounce.start();
+    const QString unit = unitName(tunnel);
+    run({"systemctl", "--user", "stop", unit}, [=](int, const QString &) {
+        run({"systemctl", "--user", "reset-failed", unit}, [=](int, const QString &) {
+            run(command, [=](int code, const QString &output) {
+                if (code == 0)
+                    emit started(tunnel);
+                else
+                    emit refused(tunnel, output);
+                m_debounce.start();
+            });
         });
     });
 }
@@ -144,6 +161,7 @@ void SystemdUnits::stop(const QString &tunnel) {
     run({"systemctl", "--user", "stop", unitName(tunnel)}, [=](int, const QString &) {
         // Also the way to put away one that failed.
         run({"systemctl", "--user", "reset-failed", unitName(tunnel)}, [=](int, const QString &) {
+            states.remove(tunnel);
             emit stopped(tunnel);
             m_debounce.start();
         });
@@ -151,12 +169,5 @@ void SystemdUnits::stop(const QString &tunnel) {
 }
 
 QString SystemdUnits::lastWords(const QString &tunnel) const {
-    QFile log(logFile(tunnel));
-    if (!log.open(QIODevice::ReadOnly))
-        return {};
-    // The end is enough, however much a server's banner says.
-    if (log.size() > 4096)
-        log.seek(log.size() - 4096);
-    const QStringList lines = QString::fromUtf8(log.readAll()).split(QRegularExpression("[\\r\\n]+"), Qt::SkipEmptyParts);
-    return lines.isEmpty() ? QString() : lines.last().trimmed().left(300);
+    return Ssh::lastWords(tunnel);
 }

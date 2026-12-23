@@ -14,7 +14,7 @@ QString endpoint(const QString &address, int port) {
     return (address == "127.0.0.1" || address == "::1" ? QStringLiteral("localhost") : address) + ':' + QString::number(port);
 }
 
-bool listens(const QString &state) { return state == "running" || state == "starting"; }
+bool listens(const QString &state) { return state == "running" || state == "starting" || state == "retrying"; }
 
 // Whether some program has the port already.
 bool taken(const QString &address, int port) {
@@ -35,6 +35,10 @@ Tunnels::Tunnels(Backend *backend, TunnelUnits *units, QObject *parent)
         update();
     });
     connect(units, &TunnelUnits::refused, this, &Tunnels::fail);
+    connect(units, &TunnelUnits::stopped, this, [this](const QString &id) {
+        if (m_restarting.remove(id))
+            start(id, true);
+    });
     update();
 }
 
@@ -70,8 +74,8 @@ QVariantMap Tunnels::describe(const Tunnel &tunnel) const {
             // A remote one opens its port on the server, and leads back here.
             {"from", tunnel.remote ? via + ':' + QString::number(tunnel.bindPort) : here},
             {"to", endpoint(tunnel.targetAddress, tunnel.targetPort)}, {"via", via}, {"remote", tunnel.remote},
-            {"unverified", tunnel.unverified}, {"state", now},
-            {"error", now != "failed" ? QString() : m_errors.contains(tunnel.id) ? m_errors[tunnel.id] : m_units->lastWords(tunnel.id)}};
+            {"unverified", tunnel.unverified}, {"state", now}, {"on", listens(now)},
+            {"error", now != "failed" && now != "retrying" ? QString() : m_errors.contains(tunnel.id) ? m_errors[tunnel.id] : m_units->lastWords(tunnel.id)}};
 }
 
 QVariantList Tunnels::all() const {
@@ -125,7 +129,7 @@ void Tunnels::start(const QString &id, bool confirmed) {
     if (!tunnel->remote) {
         for (const Tunnel &other : m_backend->store().tunnels) {
             if (other.id != id && !other.remote && other.bindPort == tunnel->bindPort && listens(state(other.id))) {
-                fail(id, tr("Port %1 is used by the tunnel %2").arg(tunnel->bindPort).arg(other.label));
+                fail(id, tr("Port %1 is used by the tunnel %2").arg(tunnel->bindPort).arg(describe(other)["name"].toString()));
                 return;
             }
         }
@@ -147,6 +151,11 @@ void Tunnels::stop(const QString &id) {
     m_pending.remove(id);
     update();
     m_units->stop(id);
+}
+
+void Tunnels::restart(const QString &id) {
+    m_restarting << id;
+    stop(id);
 }
 
 void Tunnels::stopHost(const QString &host) {

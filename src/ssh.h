@@ -22,6 +22,15 @@ QStringList tunnelArguments(const Tunnel &tunnel, const Host &host, const QStrin
 // a shared connection's socket is logged in.
 QString runtimeDirectory();
 bool makeRuntimeDirectory();
+// What a tunnel leaves there: its log, "tried" once it has started, and "up"
+// once it has worked.
+QString tunnelFile(const QString &tunnel, const QString &kind);
+// The end of its log.
+QString lastWords(const QString &tunnel);
+// Whether ssh failed in a way that trying again only makes worse: servers lock
+// out those who keep bringing a wrong password.
+bool isFinal(const QString &lastWords);
+inline constexpr int giveUpCode = 78;
 
 // Whether ssh is asking for the account's password, rather than for a one-time
 // code, a key's passphrase, or whether to trust a new server.
@@ -34,6 +43,9 @@ bool echoes(const QString &prompt);
 int connect(const QString &hostId, const QString &program);
 // `molo tunnel run <id>`: the same, for a tunnel.
 int runTunnel(const QString &tunnelId, const QString &program);
+// `molo sftp <id>`: speaks SFTP on stdin and stdout, over the connection the
+// host's terminals share. It asks nothing, having nobody to ask.
+int runSftp(const QString &hostId, const QString &program);
 
 // ssh runs Molo with the question as its argument and reads the answer from
 // stdout. The keyring answers the first password question; anything else, or a

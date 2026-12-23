@@ -57,7 +57,7 @@ BarWidget {
       root.tunnels = list.filter(function(t) { return t && root.validId(t.id) }).map(function(t) {
         return {
           id: t.id, name: root.plain(t.name), from: root.plain(t.from), to: root.plain(t.to), via: root.plain(t.via),
-          state: ["running", "starting", "failed"].indexOf(t.state) >= 0 ? t.state : "stopped",
+          state: ["running", "starting", "retrying", "failed"].indexOf(t.state) >= 0 ? t.state : "stopped",
           error: root.plain(t.error, 300), unverified: t.unverified === true
         }
       })
@@ -97,9 +97,11 @@ BarWidget {
     onExited: function(exitCode) { root.problem = exitCode === 0 ? "" : (job.said || strings.t("failed")) }
   }
 
+  function isOn(state) { return state === "running" || state === "starting" || state === "retrying" }
+
   function toggle(tunnel) {
     if (job.running) return
-    var on = tunnel.state === "running" || tunnel.state === "starting"
+    var on = root.isOn(tunnel.state)
     job.said = ""
     job.command = [root.program, "tunnel", on ? "stop" : "start", tunnel.id]
     job.running = true
@@ -222,7 +224,7 @@ BarWidget {
           required property var modelData
           readonly property var item: modelData.item
           readonly property bool tunnel: modelData.kind === "tunnel"
-          readonly property bool on: tunnel && (item.state === "running" || item.state === "starting")
+          readonly property bool on: tunnel && root.isOn(item.state)
           width: ListView.view.width
 
           Caption {
@@ -270,6 +272,7 @@ BarWidget {
                 width: parent.width
                 text: !entry.tunnel ? entry.item.detail
                   : entry.item.state === "starting" ? strings.t("connecting")
+                  : entry.item.state === "retrying" ? strings.t("retrying")
                   : entry.item.unverified && !entry.on ? strings.t("unverified")
                   : entry.item.from + " → " + entry.item.to
               }
@@ -294,7 +297,7 @@ BarWidget {
               interactive: false
               foreground: Commons.Color.popups.text
               checked: entry.on
-              busy: entry.tunnel && entry.item.state === "starting"
+              busy: entry.tunnel && (entry.item.state === "starting" || entry.item.state === "retrying")
             }
           }
         }

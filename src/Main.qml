@@ -29,7 +29,20 @@ ApplicationWindow {
     property bool leaving: false
     // What the side lists.
     property bool listsTunnels: false
+    readonly property var selectedTunnel: listsTunnels && tunnelList.current < tunnelList.count ? tunnels.list[tunnelList.current] : null
+    readonly property bool inFiles: { const tab = workspace.tabs[workspace.currentTab]; return tab !== undefined && tab.files }
     readonly property var selected: !listsTunnels && list.currentItem ? list.currentItem.modelData : null
+
+    function size(bytes) {
+        translator.language
+        return bytes < 1024 ? Math.round(bytes).toLocaleString(Qt.locale(), "f", 0) + " B"
+                            : Qt.locale().formattedDataSize(Math.round(bytes), 1)
+    }
+    function duration(seconds) {
+        const all = Math.round(seconds), two = n => String(n).padStart(2, "0")
+        const h = Math.floor(all / 3600), m = Math.floor(all / 60) % 60
+        return h > 0 ? h + ":" + two(m) + ":" + two(all % 60) : m + ":" + two(all % 60)
+    }
 
     // A terminal keeps the name it was opened under if its host is deleted.
     function hostName(id, otherwise) { return backend.names[id] || otherwise }
@@ -56,13 +69,32 @@ ApplicationWindow {
         if (workspace.focusedPane === before)
             focusPane()
     }
+    // The files of the host the keyboard is on: the picked one while searching,
+    // the terminal's otherwise.
+    function showFiles() {
+        if (search.activeFocus || workspace.focusedPane === 0) {
+            if (selected)
+                workspace.showFiles(selected.id, selected.name)
+        } else {
+            another((id, name) => workspace.showFiles(id, name))
+        }
+        focusPane()
+    }
+    function askName(title, name, button, action) { nameDialog.ask(title, name, button, action) }
+    function addOne() { listsTunnels ? tunnelDialog.edit("") : hostDialog.edit("") }
+    function editOne() {
+        if (selectedTunnel)
+            tunnelDialog.edit(selectedTunnel.id)
+        else if (selected)
+            hostDialog.edit(selected.id)
+    }
     function find(inTunnels) {
         listsTunnels = inTunnels
         search.forceActiveFocus()
         search.selectAll()
     }
     function toggleTunnel(tunnel) {
-        if (tunnel.state === "running" || tunnel.state === "starting")
+        if (tunnel.on)
             tunnels.stop(tunnel.id)
         else if (tunnel.unverified)
             ask(qsTr("Nobody has confirmed which way this tunnel goes. It would open %1 on the server and lead it to %2 on this computer. Start it?")
@@ -84,9 +116,11 @@ ApplicationWindow {
         confirm.open()
     }
     // Runs the action, after asking when it would cut live connections.
-    function hangUpThen(live, name, action) {
+    function hangUpThen(live, name, transfers, action) {
         if (live === 0)
             action()
+        else if (live === 1 && transfers)
+            ask(qsTr("Files are still being transferred. Stop that?"), qsTr("Stop"), action)
         else if (live === 1)
             ask(qsTr("Disconnect from %1? Whatever is running in the terminal ends.").arg(name), qsTr("Disconnect"), action)
         else
@@ -94,18 +128,18 @@ ApplicationWindow {
     }
     function closePane(item) {
         const id = item.entry.id
-        hangUpThen(item.live ? 1 : 0, hostName(item.entry.host, item.entry.name), () => workspace.closePane(id))
+        hangUpThen(item.live ? 1 : 0, hostName(item.entry.host, item.entry.name), item.entry.files, () => workspace.closePane(id))
     }
     function closeTab(index) {
         const tab = workspace.tabs[index]
-        hangUpThen(workspace.liveIn(index), hostName(tab.host, tab.name), () => workspace.closeTab(index))
+        hangUpThen(workspace.liveIn(index), hostName(tab.host, tab.name), workspace.transfersIn(index), () => workspace.closeTab(index))
     }
 
     onClosing: close => {
         if (workspace.liveCount > 0 && !leaving) {
             close.accepted = false
-            const id = Object.keys(workspace.liveHosts)[0]
-            hangUpThen(workspace.liveCount, hostName(id, workspace.liveHosts[id]),
+            const id = Object.keys(workspace.liveHosts)[0] || ""
+            hangUpThen(workspace.liveCount, hostName(id, workspace.liveHosts[id] || ""), workspace.transfersIn(-1),
                        () => { leaving = true; win.close() })
         }
     }
@@ -113,7 +147,7 @@ ApplicationWindow {
     Connections {
         target: workspace
         // The last terminal is gone, and the keyboard with it.
-        function onChanged() { if (workspace.focusedPane === 0 && !hostDialog.opened) search.forceActiveFocus() }
+        function onChanged() { if (workspace.focusedPane === 0 && win.free) search.forceActiveFocus() }
     }
     Connections {
         target: backend
@@ -122,7 +156,16 @@ ApplicationWindow {
             if (index >= 0)
                 list.currentIndex = index
         }
-        function onFailed(message) { if (!hostDialog.opened) notice.show(message) }
+        function onFailed(message) { if (!hostDialog.opened && !tunnelDialog.opened) notice.show(message) }
+        // One that is on takes the change on right away.
+        function onTunnelSaved(id) {
+            const saved = tunnels.all().find(tunnel => tunnel.id === id)
+            if (saved && saved.on)
+                tunnels.restart(id)
+            const index = tunnels.list.findIndex(tunnel => tunnel.id === id)
+            if (index >= 0)
+                tunnelList.current = index
+        }
     }
     Connections {
         target: remote
@@ -136,12 +179,13 @@ ApplicationWindow {
 
     // The terminal needs the bare keys and Ctrl with a letter, so everything
     // here is on Ctrl+Shift, but for walking the tabs.
-    readonly property bool free: !hostDialog.opened && !confirm.opened && !help.opened
+    readonly property bool free: !hostDialog.opened && !tunnelDialog.opened && !nameDialog.opened && !confirm.opened && !help.opened
     readonly property bool open: free && workspace.focusedPane !== 0
     Shortcut { sequence: "Ctrl+Shift+F"; enabled: win.free; onActivated: win.find(false) }
     Shortcut { sequence: "Ctrl+Shift+P"; enabled: win.free; onActivated: win.find(true) }
-    Shortcut { sequence: "Ctrl+Shift+N"; enabled: win.free; onActivated: hostDialog.edit("") }
-    Shortcut { sequence: "Ctrl+Shift+E"; enabled: win.free && win.selected !== null; onActivated: hostDialog.edit(win.selected.id) }
+    Shortcut { sequence: "Ctrl+Shift+N"; enabled: win.free; onActivated: win.addOne() }
+    Shortcut { sequence: "Ctrl+Shift+E"; enabled: win.free; onActivated: win.editOne() }
+    Shortcut { sequence: "Ctrl+Shift+O"; enabled: win.free; onActivated: win.showFiles() }
     Shortcut { sequence: "Ctrl+Shift+T"; enabled: win.open; onActivated: win.another((id, name) => workspace.openTab(id, name)) }
     Shortcut { sequence: "Ctrl+Shift+D"; enabled: win.open; onActivated: win.another((id, name) => workspace.split(id, name, true)) }
     Shortcut { sequence: "Ctrl+Shift+S"; enabled: win.open; onActivated: win.another((id, name) => workspace.split(id, name, false)) }
@@ -153,7 +197,7 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+Shift+Tab"; enabled: win.open; onActivated: workspace.stepTab(-1) }
     Shortcut { sequence: "Ctrl+Shift+C"; enabled: win.open; onActivated: win.pane().copy() }
     Shortcut { sequence: "Ctrl+Shift+V"; enabled: win.open; onActivated: win.pane().paste() }
-    Shortcut { sequence: "Ctrl+Shift+R"; enabled: win.open; onActivated: if (!win.pane().live) win.pane().reconnect() }
+    Shortcut { sequence: "Ctrl+Shift+R"; enabled: win.open; onActivated: if (win.inFiles || !win.pane().live) win.pane().reconnect() }
     Shortcut { sequence: "Ctrl+Shift+W"; enabled: win.open; onActivated: win.closePane(win.pane()) }
     Shortcut { sequence: "Ctrl+Shift+H"; enabled: win.free || help.opened; onActivated: help.opened ? help.close() : help.open() }
     Shortcut { sequence: "Ctrl+Shift+Q"; onActivated: win.close() }
@@ -248,17 +292,17 @@ ApplicationWindow {
                     }
                     ToolButton {
                         objectName: "addHost"
-                        visible: !win.listsTunnels
+                        readonly property string says: win.listsTunnels ? qsTr("New tunnel") : qsTr("New host")
                         Layout.preferredWidth: 40
                         Layout.preferredHeight: 40
                         text: "+"
                         font.pixelSize: 22
                         focusPolicy: Qt.NoFocus
-                        Accessible.name: qsTr("New host")
+                        Accessible.name: says
                         ToolTip.visible: hovered
                         ToolTip.delay: 600
-                        ToolTip.text: qsTr("New host")
-                        onClicked: hostDialog.edit("")
+                        ToolTip.text: says
+                        onClicked: win.addOne()
                     }
                 }
 
@@ -300,7 +344,7 @@ ApplicationWindow {
 
                         ColumnLayout {
                             anchors.left: parent.left
-                            anchors.right: editButton.left
+                            anchors.right: filesButton.opacity > 0 ? filesButton.left : editButton.left
                             anchors.leftMargin: 12
                             anchors.rightMargin: 8
                             anchors.verticalCenter: parent.verticalCenter
@@ -322,6 +366,24 @@ ApplicationWindow {
                             }
                         }
 
+                        ToolButton {
+                            id: filesButton
+                            objectName: "files-" + row.modelData.id
+                            anchors.right: editButton.left
+                            anchors.verticalCenter: parent.verticalCenter
+                            height: 36
+                            leftPadding: 6
+                            rightPadding: 6
+                            text: qsTr("Files")
+                            font.pixelSize: 12
+                            opacity: editButton.opacity
+                            focusPolicy: Qt.NoFocus
+                            onClicked: {
+                                list.currentIndex = row.index
+                                workspace.showFiles(row.modelData.id, row.modelData.name)
+                                win.focusPane()
+                            }
+                        }
                         ToolButton {
                             id: editButton
                             objectName: "edit-" + row.modelData.id
@@ -393,7 +455,8 @@ ApplicationWindow {
                         id: tunnelRow
                         required property int index
                         required property var entry
-                        readonly property bool on: entry.state === "running" || entry.state === "starting"
+                        readonly property bool on: entry.on
+                        readonly property bool settling: entry.state === "starting" || entry.state === "retrying"
 
                         objectName: "tunnel-" + entry.id
                         width: ListView.view.width
@@ -413,7 +476,7 @@ ApplicationWindow {
                         ColumnLayout {
                             id: tunnelText
                             anchors.left: parent.left
-                            anchors.right: lamp.left
+                            anchors.right: editTunnel.left
                             anchors.leftMargin: 12
                             anchors.rightMargin: 8
                             anchors.verticalCenter: parent.verticalCenter
@@ -436,6 +499,7 @@ ApplicationWindow {
                             Label {
                                 Layout.fillWidth: true
                                 text: tunnelRow.entry.state === "starting" ? qsTr("Connecting…")
+                                    : tunnelRow.entry.state === "retrying" ? qsTr("Lost, connecting again…")
                                     : tunnelRow.entry.unverified ? qsTr("Direction not confirmed, via %1").arg(tunnelRow.entry.via)
                                     : qsTr("via %1").arg(tunnelRow.entry.via)
                                 textFormat: Text.PlainText
@@ -445,7 +509,7 @@ ApplicationWindow {
                             }
                             Label {
                                 Layout.fillWidth: true
-                                visible: tunnelRow.entry.state === "failed"
+                                visible: tunnelRow.entry.state === "failed" || (tunnelRow.entry.state === "retrying" && tunnelRow.entry.error !== "")
                                 text: tunnelRow.entry.error || qsTr("The connection failed")
                                 textFormat: Text.PlainText
                                 font.pixelSize: 12
@@ -453,6 +517,24 @@ ApplicationWindow {
                                 wrapMode: Text.Wrap
                                 maximumLineCount: 4
                                 elide: Text.ElideRight
+                            }
+                        }
+
+                        ToolButton {
+                            id: editTunnel
+                            objectName: "editTunnel-" + tunnelRow.entry.id
+                            anchors.right: lamp.left
+                            anchors.rightMargin: 4
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 36
+                            height: 36
+                            text: "⋯"
+                            opacity: tunnelHover.hovered || tunnelRow.index === tunnelList.current ? 1 : 0
+                            focusPolicy: Qt.NoFocus
+                            Accessible.name: qsTr("Edit tunnel")
+                            onClicked: {
+                                tunnelList.current = tunnelRow.index
+                                tunnelDialog.edit(tunnelRow.entry.id)
                             }
                         }
 
@@ -468,7 +550,7 @@ ApplicationWindow {
                             radius: theme.radius > 0 ? 9 : 0
                             color: tunnelRow.on ? theme.accent : "transparent"
                             border.color: tunnelRow.on ? theme.accent : win.muted
-                            opacity: tunnelRow.entry.state === "starting" ? 0.5 : 1
+                            opacity: tunnelRow.settling ? 0.5 : 1
                             Rectangle {
                                 x: tunnelRow.on ? parent.width - width - 3 : 3
                                 anchors.verticalCenter: parent.verticalCenter
@@ -487,7 +569,7 @@ ApplicationWindow {
                         wrapMode: Text.Wrap
                         color: win.muted
                         visible: tunnelList.count === 0
-                        text: tunnels.count === 0 ? qsTr("No tunnels") : qsTr("No tunnel matches")
+                        text: tunnels.count === 0 ? qsTr("No tunnels yet. Add one with +") : qsTr("No tunnel matches")
                     }
                 }
             }
@@ -543,10 +625,11 @@ ApplicationWindow {
                             anchors.right: closeButton.left
                             anchors.leftMargin: 14
                             anchors.verticalCenter: parent.verticalCenter
-                            text: win.hostName(tab.modelData.host, tab.modelData.name)
+                            readonly property string name: win.hostName(tab.modelData.host, tab.modelData.name)
+                            text: tab.modelData.files ? qsTr("%1: files").arg(name) : name
                             textFormat: Text.PlainText
                             elide: Text.ElideRight
-                            color: tab.modelData.live ? theme.foreground : win.muted
+                            color: tab.modelData.live || tab.modelData.files ? theme.foreground : win.muted
                         }
                         ToolButton {
                             id: closeButton
@@ -588,6 +671,7 @@ ApplicationWindow {
                         model: workspace.panes
                         delegate: PaneFrame {
                             id: frame
+                            shell: win
                             onCloseRequested: win.closePane(frame)
                         }
                     }
@@ -663,6 +747,23 @@ ApplicationWindow {
             qsTr("Delete"), () => { hostDialog.close(); tunnels.stopHost(host.id); backend.removeHost(host.id) })
     }
 
+    TunnelDialog {
+        id: tunnelDialog
+        objectName: "tunnelDialog"
+        rightToLeft: win.rightToLeft
+        onClosed: win.focusPane()
+        onRemoveRequested: tunnel => win.ask(
+            qsTr("Delete the tunnel %1? This can't be undone.").arg(tunnel.label || tunnel.bindPort),
+            qsTr("Delete"), () => { tunnelDialog.close(); tunnels.stop(tunnel.id); backend.removeTunnel(tunnel.id) })
+    }
+
+    NameDialog {
+        id: nameDialog
+        objectName: "nameDialog"
+        rightToLeft: win.rightToLeft
+        onClosed: win.focusPane()
+    }
+
     // Dismissing it keeps everything as it is.
     Popup {
         id: confirm
@@ -676,7 +777,7 @@ ApplicationWindow {
         onOpened: hangUp.forceActiveFocus()
         onClosed: {
             win.pending = null
-            if (!win.leaving && !hostDialog.opened)
+            if (!win.leaving && !hostDialog.opened && !tunnelDialog.opened)
                 win.focusPane()
         }
         background: Rectangle {
@@ -742,13 +843,32 @@ ApplicationWindow {
             LayoutMirroring.childrenInherit: true
 
             Repeater {
-                model: [
+                // Files have keys of their own, and none of the terminal's.
+                model: win.inFiles ? [
+                    { keys: "Tab", action: qsTr("The other panel") },
+                    { keys: "Enter", action: qsTr("Open the folder") },
+                    { keys: "Backspace", action: qsTr("Folder above") },
+                    { keys: "/", action: qsTr("Type a path") },
+                    { keys: "Space, Insert", action: qsTr("Pick out, for more files at once") },
+                    { keys: "F2", action: qsTr("Rename") },
+                    { keys: "F5", action: qsTr("Copy to the other panel") },
+                    { keys: "F7", action: qsTr("New folder") },
+                    { keys: "F8, Delete", action: qsTr("Delete") },
+                    { keys: "Ctrl+R", action: qsTr("Read the folder again") },
+                    { keys: "Ctrl+Shift+T", action: qsTr("Terminal of the host in a new tab") },
+                    { keys: "Ctrl+Shift+F", action: qsTr("Search hosts") },
+                    { keys: "Ctrl+Tab", action: qsTr("Next tab (with Shift, the previous one)") },
+                    { keys: "Ctrl+Shift+W", action: qsTr("Close the files") },
+                    { keys: "Ctrl+Shift+H", action: qsTr("Show or hide the shortcuts") },
+                    { keys: "Ctrl+Shift+Q", action: qsTr("Quit") }
+                ] : [
                     { keys: "Ctrl+Shift+F", action: qsTr("Search hosts") },
                     { keys: "Ctrl+Shift+P", action: qsTr("Search tunnels") },
                     { keys: "Enter", action: qsTr("Connect to the host, or switch the tunnel") },
                     { keys: "Shift+Enter", action: qsTr("Connect beside the current terminal") },
-                    { keys: "Ctrl+Shift+N", action: qsTr("New host") },
-                    { keys: "Ctrl+Shift+E", action: qsTr("Edit the selected host") },
+                    { keys: "Ctrl+Shift+N", action: qsTr("New host or tunnel") },
+                    { keys: "Ctrl+Shift+E", action: qsTr("Edit the selected host or tunnel") },
+                    { keys: "Ctrl+Shift+O", action: qsTr("Files of the host") },
                     { keys: "Ctrl+Shift+T", action: qsTr("Same host in a new tab") },
                     { keys: "Ctrl+Shift+D", action: qsTr("Split side by side") },
                     { keys: "Ctrl+Shift+S", action: qsTr("Split top and bottom") },

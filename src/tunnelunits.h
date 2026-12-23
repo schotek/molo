@@ -21,8 +21,8 @@ public:
     // The last thing ssh said, for a tunnel that failed.
     virtual QString lastWords(const QString &tunnel) const = 0;
 
-    // Tunnel id to "starting", "running" or "failed". One that is stopped
-    // isn't here.
+    // Tunnel id to "starting", "running", "retrying" (it was up, and systemd is
+    // getting it back) or "failed". One that is stopped isn't here.
     QHash<QString, QString> states;
     // Whether states has been filled in yet.
     bool known = false;

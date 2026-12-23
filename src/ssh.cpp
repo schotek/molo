@@ -101,7 +101,8 @@ QStringList Ssh::tunnelArguments(const Tunnel &tunnel, const Host &host, const Q
                           // Nobody is there to type another.
                           "-o", "NumberOfPasswordPrompts=1",
                           // Runs once logged in, which is when the tunnel is up.
-                          "-o", "PermitLocalCommand=yes", "-o", "LocalCommand=systemd-notify --ready"};
+                          "-o", "PermitLocalCommand=yes", "-o", "LocalCommand=systemd-notify --ready && touch '" + tunnelFile(tunnel.id, "up") + "'",
+                          "-o", "ConnectTimeout=20"};
     // A connection of its own, so it neither ends with a terminal's nor keeps
     // one open. ssh takes the first value it sees for an option.
     arguments << "-o" << "ControlMaster=no" << "-o" << "ControlPath=none";
@@ -115,6 +116,26 @@ QString Ssh::runtimeDirectory() {
 bool Ssh::makeRuntimeDirectory() {
     const QString runtime = runtimeDirectory();
     return QDir().mkpath(runtime) && QFile::setPermissions(runtime, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+}
+
+QString Ssh::tunnelFile(const QString &tunnel, const QString &kind) {
+    return runtimeDirectory() + "/tunnel-" + tunnel + '.' + kind;
+}
+
+QString Ssh::lastWords(const QString &tunnel) {
+    QFile log(tunnelFile(tunnel, "log"));
+    if (!log.open(QIODevice::ReadOnly))
+        return {};
+    // The end is enough, however much a server's banner says.
+    if (log.size() > 4096)
+        log.seek(log.size() - 4096);
+    const QStringList lines = QString::fromUtf8(log.readAll()).split(QRegularExpression("[\\r\\n]+"), Qt::SkipEmptyParts);
+    return lines.isEmpty() ? QString() : lines.last().trimmed().left(300);
+}
+
+bool Ssh::isFinal(const QString &lastWords) {
+    return lastWords.contains("Permission denied") || lastWords.contains("Host key verification failed")
+           || lastWords.contains("Too many authentication failures");
 }
 
 namespace {
@@ -168,6 +189,21 @@ int Ssh::connect(const QString &hostId, const QString &program) {
 }
 
 int Ssh::runTunnel(const QString &tunnelId, const QString &program) {
+    // systemd starts it again after every failure. That is for one that has
+    // worked; one that never did stays failed, with its reason in the log.
+    if (QFile::exists(tunnelFile(tunnelId, "tried"))
+        && (!QFile::exists(tunnelFile(tunnelId, "up")) || isFinal(lastWords(tunnelId))))
+        return giveUpCode;
+    if (makeRuntimeDirectory()) {
+        QFile tried(tunnelFile(tunnelId, "tried"));
+        if (!tried.open(QIODevice::WriteOnly))
+            return giveUpCode;
+        // A server that is away for days adds a line a minute.
+        QFile log(tunnelFile(tunnelId, "log"));
+        if (log.size() > 65536)
+            log.resize(0);
+    }
+
     Store store;
     if (!loadStore(&store))
         return 1;
@@ -197,4 +233,20 @@ int Ssh::askpass(const QString &prompt) {
         }
     }
     return askInTerminal(prompt);
+}
+
+int Ssh::runSftp(const QString &hostId, const QString &program) {
+    Store store;
+    if (!loadStore(&store))
+        return 1;
+    const Host *host = store.host(hostId);
+    if (!host) {
+        fprintf(stderr, "molo: no host with the id %s\n", qPrintable(hostId));
+        return 1;
+    }
+    // Without a terminal, so the askpass fails instead of asking in the one
+    // Molo may have been started from.
+    setsid();
+    return become(*host, QStringList{"-s", "-o", "NumberOfPasswordPrompts=1", "-o", "ConnectTimeout=20"}
+                             + arguments(*host, Store::defaultDirectory(), runtimeDirectory()) + QStringList{"sftp"}, program);
 }

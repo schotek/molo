@@ -87,7 +87,7 @@ void Workspace::update() {
             panes << QVariantMap{{"id", p.pane}, {"host", pane.host}, {"name", pane.name},
                                  {"x", p.area.x()}, {"y", p.area.y()}, {"width", p.area.width()}, {"height", p.area.height()},
                                  {"shown", shown}, {"focused", shown && p.pane == m_tabs[i].focused},
-                                 {"alone", placed.size() == 1}};
+                                 {"alone", placed.size() == 1}, {"files", pane.files}};
         }
     }
     // The properties are read while the models change, so tell of them last.
@@ -100,7 +100,7 @@ QVariantList Workspace::tabs() const {
     QVariantList list;
     for (size_t i = 0; i < m_tabs.size(); ++i) {
         const Pane pane = m_panes.value(m_tabs[i].focused);
-        list << QVariantMap{{"id", m_tabs[i].id}, {"host", pane.host}, {"name", pane.name}, {"live", liveIn(int(i)) > 0}};
+        list << QVariantMap{{"id", m_tabs[i].id}, {"host", pane.host}, {"name", pane.name}, {"live", liveIn(int(i)) > 0}, {"files", pane.files}};
     }
     return list;
 }
@@ -127,34 +127,47 @@ int Workspace::liveIn(int tab) const {
 QVariantMap Workspace::liveHosts() const {
     QVariantMap hosts;
     for (const Pane &pane : m_panes)
-        if (pane.live)
+        if (pane.live && !pane.files)
             hosts.insert(pane.host, pane.name);
     return hosts;
 }
 
-void Workspace::openTab(const QString &host, const QString &name) {
+void Workspace::openTab(const QString &host, const QString &name) { open(host, name, false); }
+
+void Workspace::open(const QString &host, const QString &name, bool files) {
     Tab tab;
     tab.id = m_nextId++;
     tab.root = leaf(host, name);
     tab.focused = tab.root->pane;
+    m_panes[tab.focused].files = files;
+    m_panes[tab.focused].live = !files;
     m_tabs.push_back(std::move(tab));
     m_current = int(m_tabs.size()) - 1;
     update();
 }
 
-void Workspace::show(const QString &host, const QString &name) {
+void Workspace::show(const QString &host, const QString &name) { bring(host, name, false); }
+void Workspace::showFiles(const QString &host, const QString &name) { bring(host, name, true); }
+
+bool Workspace::transfersIn(int tab) const {
+    return std::any_of(m_panes.begin(), m_panes.end(), [&](const Pane &pane) {
+        return pane.files && pane.live && (tab < 0 || tabOf(pane.id) == tab);
+    });
+}
+
+void Workspace::bring(const QString &host, const QString &name, bool files) {
     // The focused one first, then the lowest id, so it is always the same one.
-    if (focusedHost() == host && m_current >= 0)
+    if (m_current >= 0 && focusedHost() == host && m_panes[focusedPane()].files == files)
         return;
     QList<int> ids = m_panes.keys();
     std::sort(ids.begin(), ids.end());
     for (const int id : ids) {
-        if (m_panes[id].host == host) {
+        if (m_panes[id].host == host && m_panes[id].files == files) {
             focusPane(id);
             return;
         }
     }
-    openTab(host, name);
+    open(host, name, files);
 }
 
 void Workspace::split(const QString &host, const QString &name, bool sideBySide) {

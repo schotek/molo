@@ -1,6 +1,6 @@
 # Molo
 
-SSH hosts and terminals for Omarchy. Molo keeps a searchable list of hosts and
+SSH hosts, terminals, files and tunnels for Omarchy. Molo keeps a searchable list of hosts and
 opens them with the system's `ssh`; passwords live in the desktop's keyring.
 
 ## Import
@@ -20,13 +20,46 @@ the dialog is told to change it for the others too.
 Terminals of one host share a connection, so only the first one logs in. It
 stays open for a minute after the last one closes.
 
+## Files
+
+`Files` on a host's row, or Ctrl+Shift+O, opens a two-panel file manager in a
+tab: this computer on the left, the host over SFTP on the right. It shares the
+connection of the host's terminals. Nobody can answer a question there, so a
+server that is new, or that asks for a code, wants a terminal first.
+
+| Keys | Action |
+|---|---|
+| Tab | The other panel |
+| Enter / Backspace | Open the folder / folder above |
+| / | Type a path |
+| Space, Insert, Ctrl+click | Pick out, for more files at once |
+| F2 | Rename |
+| F5 | Copy to the folder open in the other panel |
+| F7 | New folder |
+| F8, Delete | Delete: to the trash on this computer, for good on the server |
+| Ctrl+R | Read the folder again |
+
+Under the panels, each transfer shows how much is done, how fast it goes, how
+long is left and, for a folder, which file it is at. Afterwards it says how long
+it took and the average speed, and goes away after ten seconds unless something
+went wrong or was left out.
+
+Files can also be dropped on the host's panel from another program. Nothing is
+overwritten without asking. A download appears under its name only once it is
+whole; an upload that replaces a file writes into it, which keeps its owner and
+rights, so one that breaks off leaves it incomplete. Links inside a folder are
+left out.
+
 ## Tunnels
 
-The Tunnels side of the list switches them on and off. Each one runs as a
+The Tunnels side of the list switches them on and off; `+` and `⋯` add, change
+and delete them. Each one runs as a
 systemd user service (`molo-tunnel-<id>`), so it stays up after the window
-closes, until it is switched off, the connection drops, or you log out. A
-dropped tunnel shows why and isn't started again by itself. One whose direction
-was guessed by the import asks before it starts.
+closes, until it is switched off or you log out. One that worked and dropped
+connects again by itself, a minute apart at most. One that never worked, or that
+the server refuses to log in, stays off and shows why, because repeated wrong
+logins get people locked out. One whose direction was guessed by the import asks
+before it starts, until it is saved in its dialog.
 
 ## Bar widget
 
@@ -43,7 +76,8 @@ panel that searches hosts and tunnels, connects and switches.
 | Ctrl+Shift+F / Ctrl+Shift+P | Search hosts / tunnels |
 | Enter | Connect to the selected host, or go to its terminal; switch the selected tunnel |
 | Shift+Enter | Connect beside the current terminal |
-| Ctrl+Shift+N / Ctrl+Shift+E | New host / edit the selected one |
+| Ctrl+Shift+N / Ctrl+Shift+E | New host or tunnel / edit the selected one |
+| Ctrl+Shift+O | Files of the host |
 | Ctrl+Shift+T | Same host in a new tab |
 | Ctrl+Shift+D / Ctrl+Shift+S | Split side by side / top and bottom |
 | Ctrl+Shift+arrows | Move between split terminals |
@@ -56,7 +90,8 @@ panel that searches hosts and tunnels, connects and switches.
 
 ## Build
 
-Needs `cmake`, Qt 6 (base, declarative, svg), `libsecret` and `qmltermwidget`.
+Needs `cmake`, Qt 6 (base, declarative, svg), `libsecret` and `qmltermwidget`. The
+tests also use the `sftp-server` of `openssh`.
 
     bin/build
     bin/test

@@ -12,6 +12,8 @@
 
 #include "backend.h"
 #include "cli.h"
+#include "filebrowser.h"
+#include "localfolder.h"
 #include "remote.h"
 #include "terminalcolors.h"
 #include "theme.h"
@@ -52,6 +54,8 @@ int main(int argc, char *argv[]) {
     Tunnels tunnels(&backend, &units);
     Remote remote;
     Workspace::registerType();
+    FileBrowser::registerType();
+    LocalFolder::registerType();
     // Outlives the engine, whose bindings read it to the end.
     TerminalColors terminalColors(&theme);
 

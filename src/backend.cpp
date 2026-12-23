@@ -3,6 +3,7 @@
 #include <QCollator>
 #include <QCoreApplication>
 #include <QDir>
+#include <QRegularExpression>
 #include <QThread>
 #include <QUuid>
 #include <algorithm>
@@ -217,4 +218,81 @@ void Backend::removeHost(const QString &id) {
             return tr("The host is gone, but its password stayed in the keyring: %1").arg(error);
         return {};
     }, [this] { emit hostRemoved(); });
+}
+
+QVariantList Backend::choices() const {
+    QVariantList choices;
+    for (const Host &host : m_store.hosts)
+        choices << QVariantMap{{"id", host.id}, {"name", host.name()}};
+    return choices;
+}
+
+QVariantMap Backend::tunnel(const QString &id) const {
+    Tunnel tunnel;
+    tunnel.bindAddress = "127.0.0.1";
+    tunnel.targetAddress = "localhost";
+    for (const Tunnel &t : m_store.tunnels)
+        if (t.id == id)
+            tunnel = t;
+    return {{"id", tunnel.id}, {"label", tunnel.label}, {"host", tunnel.host}, {"remote", tunnel.remote},
+            {"bindAddress", tunnel.bindAddress}, {"bindPort", tunnel.bindPort}, {"targetAddress", tunnel.targetAddress},
+            {"targetPort", tunnel.targetPort}, {"unverified", tunnel.unverified}};
+}
+
+void Backend::saveTunnel(const QVariantMap &fields) {
+    if (busy())
+        return;
+    Tunnel tunnel;
+    tunnel.label = fields["label"].toString().trimmed();
+    tunnel.host = fields["host"].toString();
+    tunnel.remote = fields["remote"].toBool();
+    tunnel.bindAddress = fields["bindAddress"].toString().trimmed();
+    tunnel.targetAddress = fields["targetAddress"].toString().trimmed();
+    tunnel.bindPort = fields["bindPort"].toString().trimmed().toInt();
+    tunnel.targetPort = fields["targetPort"].toString().trimmed().toInt();
+    if (!m_store.host(tunnel.host)) {
+        emit failed(tr("Pick the host the tunnel goes through"));
+        return;
+    }
+    // ssh takes a tunnel apart at the colons, so only an address may have them.
+    static const QRegularExpression address("^[A-Za-z0-9._:*-]+$");
+    if (!address.match(tunnel.bindAddress).hasMatch() || !address.match(tunnel.targetAddress).hasMatch()) {
+        emit failed(tr("Enter an address without spaces"));
+        return;
+    }
+    if (tunnel.bindPort < 1 || tunnel.bindPort > 65535 || tunnel.targetPort < 1 || tunnel.targetPort > 65535) {
+        emit failed(tr("The port is a number from 1 to 65535"));
+        return;
+    }
+    const QString given = fields["id"].toString();
+    tunnel.id = given.isEmpty() ? QUuid::createUuid().toString(QUuid::WithoutBraces) : given;
+    const QString directory = m_directory;
+    run([=]() -> QString {
+        Store store;
+        QString error;
+        if (!Store::load(directory, &store, &error))
+            return tr("The hosts can't be read: %1").arg(error);
+        const auto old = std::find_if(store.tunnels.begin(), store.tunnels.end(), [&](const Tunnel &t) { return t.id == tunnel.id; });
+        if (old != store.tunnels.end())
+            *old = tunnel;
+        else if (given.isEmpty())
+            store.tunnels << tunnel;
+        else
+            return tr("The tunnel no longer exists");
+        return store.save(directory, &error) ? QString() : tr("The tunnel can't be saved: %1").arg(error);
+    }, [this, id = tunnel.id] { emit tunnelSaved(id); });
+}
+
+void Backend::removeTunnel(const QString &id) {
+    if (busy())
+        return;
+    const QString directory = m_directory;
+    run([=]() -> QString {
+        Store store;
+        QString error;
+        if (!Store::load(directory, &store, &error))
+            return tr("The hosts can't be read: %1").arg(error);
+        store.tunnels.removeIf([&](const Tunnel &t) { return t.id == id; });
+        return store.save(directory, &error) ? QString() : tr("The tunnel can't be saved: %1").arg(error);
+    }, [this] { emit tunnelRemoved(); });
 }

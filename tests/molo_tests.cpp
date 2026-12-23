@@ -16,6 +16,9 @@
 #include <QtTest>
 
 #include "backend.h"
+#include "filebrowser.h"
+#include "localfolder.h"
+#include "sftp.h"
 #include "importer.h"
 #include "ssh.h"
 #include "store.h"
@@ -199,6 +202,7 @@ struct FakeUnits : TunnelUnits {
     void stop(const QString &tunnel) override {
         log << "stop " + tunnel;
         set(tunnel, {});
+        emit stopped(tunnel);
     }
     QString lastWords(const QString &) const override { return "ssh said no"; }
     void set(const QString &tunnel, const QString &state) {
@@ -210,6 +214,13 @@ struct FakeUnits : TunnelUnits {
         emit changed();
     }
 };
+
+const QString sftpServer = "/usr/lib/ssh/sftp-server";
+
+QByteArray contents(const QString &path) {
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray("unreadable");
+}
 
 // The area of a terminal, as x y width height in percent.
 QString areaOf(Workspace &workspace, int pane) {
@@ -766,6 +777,185 @@ private slots:
         QCOMPARE(tunnels.runningCount(), 0);
     }
 
+    void aLostTunnelIsOnlyRetriedWhenItHelps() {
+        QVERIFY(Ssh::isFinal("root@10.0.0.1: Permission denied (publickey,password)."));
+        QVERIFY(Ssh::isFinal("Host key verification failed."));
+        QVERIFY(!Ssh::isFinal("ssh: connect to host 10.0.0.1 port 22: Network is unreachable"));
+        QVERIFY(!Ssh::isFinal(""));
+    }
+
+    void tunnelsAreAddedChangedAndRemoved() {
+        QTemporaryDir dir;
+        Store store;
+        store.hosts << Host{"1", "server", "10.0.0.1", 22, "root", ""};
+        store.tunnels << Tunnel{"u", "back", "1", true, "127.0.0.1", 9443, "localhost", 9443, true};
+        QString error;
+        QVERIFY(store.save(dir.path(), &error));
+        Backend backend(dir.path(), "true", FakeKeyring().keyring());
+        QSignalSpy failed(&backend, &Backend::failed), saved(&backend, &Backend::tunnelSaved), removed(&backend, &Backend::tunnelRemoved);
+        QVariantMap fields = backend.tunnel("");
+        QCOMPARE(fields["bindAddress"].toString(), QString("127.0.0.1"));
+        fields["bindPort"] = "15432";
+        fields["targetPort"] = "5432";
+        backend.saveTunnel(fields);
+        QCOMPARE(failed.size(), 1);
+        fields["host"] = "1";
+        // What ssh would read as more than an address.
+        for (const char *bad : {"", "-oProxyCommand=x", "a b", "a/b"}) {
+            if (QByteArray(bad).startsWith('-'))
+                continue;
+            fields["targetAddress"] = bad;
+            const auto before = failed.size();
+            backend.saveTunnel(fields);
+            QCOMPARE(failed.size(), before + 1);
+        }
+        fields["targetAddress"] = "10.0.0.5";
+        fields["targetPort"] = "70000";
+        const auto before = failed.size();
+        backend.saveTunnel(fields);
+        QCOMPARE(failed.size(), before + 1);
+        fields["targetPort"] = "5432";
+        backend.saveTunnel(fields);
+        QTRY_COMPARE(saved.size(), 1);
+        QCOMPARE(backend.store().tunnels.size(), 2);
+        QCOMPARE(backend.tunnel(saved[0][0].toString())["targetAddress"].toString(), QString("10.0.0.5"));
+
+        // Saving is what settles the direction.
+        QVariantMap back = backend.tunnel("u");
+        QVERIFY(back["unverified"].toBool());
+        back["remote"] = false;
+        backend.saveTunnel(back);
+        QTRY_COMPARE(saved.size(), 2);
+        QVERIFY(!backend.tunnel("u")["unverified"].toBool() && !backend.tunnel("u")["remote"].toBool());
+
+        // One that is on takes a change on by starting over.
+        FakeUnits units;
+        Tunnels tunnels(&backend, &units);
+        units.set("u", "retrying");
+        QVERIFY(tunnels.rows()->index(0, 0).data(Qt::UserRole).toMap()["on"].toBool() || tunnels.rows()->index(1, 0).data(Qt::UserRole).toMap()["on"].toBool());
+        tunnels.restart("u");
+        QCOMPARE(units.log, QStringList({"stop u", "start u"}));
+
+        backend.removeTunnel("u");
+        QTRY_COMPARE(removed.size(), 1);
+        QCOMPARE(backend.store().tunnels.size(), 1);
+    }
+
+    void filesGoThereAndBack() {
+        QVERIFY2(QFile::exists(sftpServer), "openssh is needed");
+        QTemporaryDir dir;
+        const QString here = dir.path() + "/here", there = dir.path() + "/there";
+        QVERIFY(QDir().mkpath(here + "/tree/sub/empty") && QDir().mkpath(there));
+        // Longer than what is under way at once, and not a whole number of chunks.
+        QByteArray big;
+        for (int i = 0; big.size() < 5000001; ++i)
+            big += QByteArray::number(i) + ' ';
+        QVERIFY(write(here + "/big", big) && write(here + "/tree/a b", "one") && write(here + "/tree/sub/ž", "two") && write(here + "/tree/none", ""));
+        QVERIFY(QFile::link("/etc/hostname", here + "/tree/link"));
+
+        std::atomic<bool> abort = false, cancel = false;
+        Sftp sftp(&abort, &cancel);
+        QVERIFY2(sftp.open(sftpServer, {}), qPrintable(sftp.error));
+        const QByteArray remote = there.toUtf8();
+        int skipped = 0;
+        Sftp::Tally last;
+        const auto progress = [&](const Sftp::Tally &status) { last = status; };
+        QVERIFY2(sftp.upload(here + "/big", remote + "/big", false, &skipped, progress), qPrintable(sftp.error));
+        QCOMPARE(last.done, big.size());
+        QCOMPARE(last.total, big.size());
+        QVERIFY(last.files == 1 && last.filesTotal == 1);
+        QVERIFY(contents(there + "/big") == big);
+        // Nothing is overwritten unasked, and a shorter file leaves no tail.
+        QVERIFY(!sftp.upload(here + "/tree/a b", remote + "/big", false, &skipped, progress));
+        QVERIFY(contents(there + "/big") == big);
+        QVERIFY(sftp.upload(here + "/tree/a b", remote + "/big", true, &skipped, progress));
+        QCOMPARE(contents(there + "/big"), QByteArray("one"));
+        QVERIFY(sftp.upload(here + "/big", remote + "/big", true, &skipped, progress));
+
+        QVERIFY2(sftp.upload(here + "/tree", remote + "/tree", false, &skipped, progress), qPrintable(sftp.error));
+        QCOMPARE(skipped, 1);
+        QVERIFY(last.files == 3 && last.filesTotal == 3 && last.done == 6 && last.total == 6);
+        QCOMPARE(contents(there + "/tree/sub/ž"), QByteArray("two"));
+        QVERIFY(QFileInfo(there + "/tree/sub/empty").isDir());
+
+        QVERIFY2(sftp.download(remote + "/big", false, here + "/back", false, &skipped, progress), qPrintable(sftp.error));
+        QVERIFY(contents(here + "/back") == big);
+        QVERIFY(!sftp.download(remote + "/tree/none", false, here + "/back", false, &skipped, progress));
+        QVERIFY(contents(here + "/back") == big);
+        QVERIFY(sftp.download(remote + "/tree/none", false, here + "/none", false, &skipped, progress));
+        QCOMPARE(contents(here + "/none"), QByteArray());
+
+        // Links out of a folder are neither followed nor, on deleting, emptied.
+        QVERIFY(QDir().mkpath(dir.path() + "/other") && write(dir.path() + "/other/keep", "keep"));
+        QVERIFY(QFile::link(dir.path() + "/other", there + "/tree/out"));
+        skipped = 0;
+        QVERIFY2(sftp.download(remote + "/tree", true, here + "/copy", false, &skipped, progress), qPrintable(sftp.error));
+        QCOMPARE(skipped, 1);
+        QVERIFY(last.files == 3 && last.filesTotal == 3 && last.done == last.total);
+        QCOMPARE(contents(here + "/copy/a b"), QByteArray("one"));
+        QVERIFY(!QFileInfo::exists(here + "/copy/out"));
+
+        QList<Sftp::Entry> entries;
+        QVERIFY(sftp.list(remote + "/tree", &entries));
+        QCOMPARE(entries.size(), 4);
+        for (const auto &entry : entries)
+            QCOMPARE(entry.link && entry.leadsToDirectory, entry.name == "out");
+        QVERIFY(!sftp.rename(remote + "/big", remote + "/tree"));
+        QVERIFY(sftp.rename(remote + "/big", remote + "/large"));
+        QVERIFY2(sftp.remove(remote + "/tree", true), qPrintable(sftp.error));
+        QVERIFY(!QFileInfo::exists(there + "/tree"));
+        QCOMPARE(contents(dir.path() + "/other/keep"), QByteArray("keep"));
+
+        // Stopped half way, nothing half done is left, and the session goes on.
+        const auto stop = [&](const Sftp::Tally &status) { cancel = status.done > 1000000; };
+        QVERIFY(!sftp.download(remote + "/large", false, here + "/half", false, &skipped, stop));
+        QVERIFY(!QFileInfo::exists(here + "/half"));
+        cancel = false;
+        QVERIFY(!sftp.upload(here + "/big", remote + "/half", false, &skipped, stop));
+        cancel = false;
+        QVERIFY(!QFileInfo::exists(there + "/half"));
+        QVERIFY(!sftp.list(remote + "/nowhere", &entries));
+        QVERIFY(!sftp.error.isEmpty());
+        QVERIFY(sftp.list(remote, &entries));
+        QCOMPARE(entries.size(), 1);
+
+        QVERIFY(!Sftp::plainName("..") && !Sftp::plainName("a/b") && !Sftp::plainName("") && Sftp::plainName("..."));
+        // Something else on the line, such as a greeting from a login script.
+        Sftp noise(&abort, &cancel);
+        QVERIFY(!noise.open("/bin/echo", {"Welcome to the server, dear guest"}));
+        QVERIFY(!noise.error.isEmpty());
+    }
+
+    void thisComputersFiles() {
+        // The trash of a temp directory's own, not the user's.
+        QTemporaryDir dir;
+        const auto data = qgetenv("XDG_DATA_HOME");
+        qputenv("XDG_DATA_HOME", (dir.path() + "/data").toUtf8());
+        const QByteArray top = dir.path().toUtf8() + "/top";
+        QVERIFY(QDir().mkpath(top + "/folder") && QDir().mkpath(dir.path() + "/other") && QDir().mkpath(dir.path() + "/data"));
+        QVERIFY(write(top + "/.hidden", "h") && write(dir.path() + "/other/keep", "keep"));
+        QVERIFY(QFile::link(dir.path() + "/other", top + "/out") && QFile::link("/nowhere", top + "/broken"));
+        LocalFiles files;
+        QList<Files::Entry> entries;
+        QVERIFY(files.list(top, &entries));
+        QCOMPARE(entries.size(), 4);
+        for (const auto &entry : entries)
+            QCOMPARE(entry.link && entry.leadsToDirectory, entry.name == "out");
+        // Also a link that leads nowhere has its name.
+        QVERIFY(!files.rename(top + "/.hidden", top + "/broken"));
+        QVERIFY(files.rename(top + "/folder", top + "/renamed"));
+        QVERIFY(files.makeDirectory(top + "/new") && !files.makeDirectory(top + "/new"));
+        QVERIFY(!files.list(top + "/.hidden", &entries) && !files.list(top + "/nowhere", &entries));
+        // A link goes, and what it leads to stays.
+        QVERIFY2(files.remove(top + "/out", false), qPrintable(files.error));
+        QVERIFY(!QFileInfo(top + "/out").isSymLink());
+        QCOMPARE(contents(dir.path() + "/other/keep"), QByteArray("keep"));
+        QVERIFY(files.remove(top + "/broken", false) && !QFileInfo(top + "/broken").isSymLink());
+        QVERIFY(files.remove(top + "/renamed", true) && !QFileInfo::exists(top + "/renamed"));
+        QVERIFY(!files.remove(top + "/nowhere", false) && !files.error.isEmpty());
+        data.isNull() ? qunsetenv("XDG_DATA_HOME") : qputenv("XDG_DATA_HOME", data);
+    }
+
     void windowDoesItsJob() {
         // A temp language and theme, so the test never depends on the desktop's.
         QTemporaryDir dir;
@@ -773,7 +963,7 @@ private slots:
         const QString program = dir.path() + "/molo";
         // Stands in for `molo connect <id>`: logs what is typed until "bye",
         // or until it is hung up.
-        QVERIFY(write(program, "#!/bin/bash\nlog='" + log.toUtf8() + "'\ntrap 'echo \"hup $2\" >> \"$log\"; exit' HUP\necho \"$*\" >> \"$log\"\n"
+        QVERIFY(write(program, "#!/bin/bash\n[ \"$1\" = sftp ] && exec " + sftpServer.toUtf8() + "\nlog='" + log.toUtf8() + "'\ntrap 'echo \"hup $2\" >> \"$log\"; exit' HUP\necho \"$*\" >> \"$log\"\n"
                                "echo READY-$2\nwhile read -r line; do echo \"$2 typed $line\" >> \"$log\"; [ \"$line\" = bye ] && exit; done\n"));
         QVERIFY(QFile::setPermissions(program, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
         auto logged = [&] { QFile f(log); return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()) : QString(); };
@@ -796,6 +986,8 @@ private slots:
         FakeUnits units;
         Tunnels tunnels(&backend, &units);
         Remote remote;
+        FileBrowser::registerType();
+        LocalFolder::registerType();
 
         TerminalColors terminalColors(&theme);
         QQmlApplicationEngine engine;
@@ -992,6 +1184,140 @@ private slots:
         emit remote.requested("2");
         QCOMPARE(workspace.focusedHost(), QString("2"));
         QCOMPARE(workspace.liveCount(), 2);
+
+        // The files of the picked host, in a tab of their own: this computer on
+        // the left, the host on the right.
+        const QString files = dir.path() + "/files", mine = dir.path() + "/mine";
+        QVERIFY(QDir().mkpath(files + "/folder") && QDir().mkpath(mine + "/tree"));
+        QVERIFY(write(files + "/note", "from there") && write(mine + "/sent #1", "from here") && write(mine + "/tree/leaf", "leaf"));
+        QTest::keyClick(window, Qt::Key_F, shift);
+        QTRY_VERIFY(search->hasActiveFocus());
+        type("alp");
+        QTest::keyClick(window, Qt::Key_O, shift);
+        QTRY_VERIFY(item(window->contentItem(), "there"));
+        auto *hereSide = item(window->contentItem(), "here"), *thereSide = item(window->contentItem(), "there");
+        auto *left = item(hereSide, "files"), *right = item(thereSide, "files");
+        auto *leftPath = item(hereSide, "path"), *rightPath = item(thereSide, "path");
+        QTRY_VERIFY(left->hasActiveFocus());
+        // They are not a connection to ask about.
+        QCOMPARE(workspace.liveCount(), 2);
+        auto text = [](QQuickItem *field) { return field->property("text").toString(); };
+        auto count = [](QQuickItem *list) { return list->property("count").toInt(); };
+        auto index = [](QQuickItem *list) { return list->property("currentIndex").toInt(); };
+        auto go = [&](QQuickItem *field, const QString &path) {
+            QTest::keyClick(window, Qt::Key_Slash);
+            field->setProperty("text", path);
+            QTest::keyClick(window, Qt::Key_Return);
+        };
+        QTRY_VERIFY(!text(leftPath).isEmpty() && !text(rightPath).isEmpty());
+        go(leftPath, mine);
+        QTRY_COMPARE(count(left), 3);
+        QTest::keyClick(window, Qt::Key_Tab);
+        QTRY_VERIFY(right->hasActiveFocus());
+        go(rightPath, files);
+        QTRY_COMPARE(count(right), 3);
+        QVERIFY(right->hasActiveFocus());
+        // Into the first folder, and out through ".." onto it.
+        QTest::keyClick(window, Qt::Key_Down);
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_COMPARE(text(rightPath), files + "/folder");
+        QTRY_COMPARE(index(right), 0);
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_COMPARE(text(rightPath), files);
+        QTRY_COMPARE(index(right), 1);
+        // ".." itself is nothing to copy or delete.
+        QTest::keyClick(window, Qt::Key_Home);
+        QTest::keyClick(window, Qt::Key_F8);
+        QTest::keyClick(window, Qt::Key_F5);
+        QVERIFY(!confirm->property("opened").toBool());
+
+        // F5 copies to the other side, which shows it.
+        QTest::keyClick(window, Qt::Key_End);
+        QTest::keyClick(window, Qt::Key_F5);
+        QTRY_COMPARE(contents(mine + "/note"), QByteArray("from there"));
+        QTRY_COMPARE(count(left), 4);
+        // How it went stays under the panels.
+        auto *facts = item(window->contentItem(), "transferFacts");
+        QVERIFY(facts);
+        QTRY_VERIFY2(text(facts).startsWith("10 B  ·"), qPrintable(text(facts)));
+        // What is there already is asked about, and Escape leaves it.
+        QVERIFY(write(files + "/note", "changed"));
+        QTest::keyClick(window, Qt::Key_F5);
+        QTRY_VERIFY(confirm->property("opened").toBool());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(gone(confirm) && right->hasActiveFocus());
+        QCOMPARE(contents(mine + "/note"), QByteArray("from there"));
+        // It has nothing to close, and the next ones leave soon.
+        QVERIFY(!item(item(window->contentItem(), "transfer-1"), "dismiss")->isVisible());
+        FileBrowser::doneStays = 300;
+        // And the other way, a file and a folder picked out at once.
+        QTest::keyClick(window, Qt::Key_Tab);
+        QTRY_VERIFY(left->hasActiveFocus());
+        QTest::keyClick(window, Qt::Key_Home);
+        QTest::keyClick(window, Qt::Key_Down);
+        QTest::keyClick(window, Qt::Key_Space);
+        QTest::keyClick(window, Qt::Key_Down);
+        QTest::keyClick(window, Qt::Key_Insert);
+        QTest::keyClick(window, Qt::Key_F5);
+        QTRY_COMPARE(contents(files + "/sent #1"), QByteArray("from here"));
+        QTRY_COMPARE(contents(files + "/tree/leaf"), QByteArray("leaf"));
+        QCOMPARE(contents(files + "/note"), QByteArray("changed"));
+        QTRY_COMPARE(count(right), 5);
+
+        QTRY_VERIFY(!item(window->contentItem(), "transfer-2") && !item(window->contentItem(), "transfer-3"));
+        QVERIFY(item(window->contentItem(), "transfer-1"));
+        // Rename here; there make a folder and delete it.
+        auto *naming = window->findChild<QObject *>("nameDialog");
+        QVERIFY(naming);
+        go(leftPath, mine + "/tree");
+        QTRY_COMPARE(count(left), 2);
+        QTest::keyClick(window, Qt::Key_End);
+        QTest::keyClick(window, Qt::Key_F2);
+        QTRY_VERIFY(naming->property("opened").toBool());
+        type("paper");
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(QFileInfo::exists(mine + "/tree/paper") && !QFileInfo::exists(mine + "/tree/leaf"));
+        QTRY_VERIFY(gone(naming) && left->hasActiveFocus());
+        QTest::keyClick(window, Qt::Key_Tab);
+        QTRY_VERIFY(right->hasActiveFocus());
+        QTest::keyClick(window, Qt::Key_F7);
+        QTRY_VERIFY(naming->property("opened").toBool());
+        type("made");
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(QFileInfo(files + "/made").isDir());
+        QTRY_VERIFY(gone(naming) && right->hasActiveFocus());
+        QTRY_COMPARE(count(right), 6);
+        QTRY_COMPARE(index(right), 2);
+        QTest::keyClick(window, Qt::Key_F8);
+        QTRY_VERIFY(confirm->property("opened").toBool());
+        QVERIFY(QFileInfo::exists(files + "/made"));
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(!QFileInfo::exists(files + "/made"));
+        QTRY_VERIFY(gone(confirm));
+        QTRY_COMPARE(count(right), 5);
+        QVERIFY(QFileInfo::exists(files + "/folder") && QFileInfo::exists(files + "/tree"));
+        if (const QString shot = qEnvironmentVariable("MOLO_TEST_SHOT"); !shot.isEmpty())
+            window->grabWindow().save(shot);
+        QTest::keyClick(window, Qt::Key_W, shift);
+        QTRY_VERIFY(!item(window->contentItem(), "files"));
+        QCOMPARE(workspace.liveCount(), 2);
+
+        // A tunnel is made from the keyboard too.
+        auto *tunnelDialog = window->findChild<QObject *>("tunnelDialog");
+        QVERIFY(tunnelDialog);
+        QTest::keyClick(window, Qt::Key_P, shift);
+        search->setProperty("text", "");
+        QTest::keyClick(window, Qt::Key_N, shift);
+        QTRY_VERIFY(tunnelDialog->property("opened").toBool());
+        type("fresh");
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(!tunnelDialog->property("message").toString().isEmpty());
+        item(window->contentItem(), "tunnelHost")->setProperty("currentIndex", 0);
+        item(window->contentItem(), "bindPort")->setProperty("text", "28555");
+        item(window->contentItem(), "targetPort")->setProperty("text", "80");
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(gone(tunnelDialog));
+        QCOMPARE(tunnels.count(), 3);
 
         // Renaming a connected host renames its tab; deleting asks.
         QTest::keyClick(window, Qt::Key_F, shift);

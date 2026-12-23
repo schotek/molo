@@ -11,6 +11,7 @@
   "none": "Nothing matches",
   "empty": "No hosts yet. Add one in Molo.",
   "connecting": "Connecting…",
+  "retrying": "Lost, connecting again…",
   "failed": "The connection failed",
   "unverified": "direction not confirmed, start it in Molo"
 }

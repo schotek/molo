@@ -28,6 +28,8 @@ class Backend : public QObject {
     Q_PROPERTY(QString error READ error NOTIFY hostsChanged)
     // Host id to name, for all of them whatever the filter.
     Q_PROPERTY(QVariantMap names READ names NOTIFY hostsChanged)
+    // All hosts by name, as id and name, to pick one from.
+    Q_PROPERTY(QVariantList choices READ choices NOTIFY hostsChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
     Q_PROPERTY(QString program READ program CONSTANT)
 
@@ -46,6 +48,7 @@ public:
     void setFilter(const QString &filter);
     QString error() const { return m_error; }
     QVariantMap names() const;
+    QVariantList choices() const;
     bool busy() const { return m_worker != nullptr; }
     QString program() const { return m_program; }
 
@@ -62,11 +65,19 @@ public:
     // uses it. Answers with hostRemoved or failed.
     Q_INVOKABLE void removeHost(const QString &id);
 
+    // The same for tunnels: id, label, host, remote, bindAddress, bindPort,
+    // targetAddress, targetPort. Saving one settles which way it goes.
+    Q_INVOKABLE QVariantMap tunnel(const QString &id) const;
+    Q_INVOKABLE void saveTunnel(const QVariantMap &fields);
+    Q_INVOKABLE void removeTunnel(const QString &id);
+
 signals:
     void hostsChanged();
     void busyChanged();
     void hostSaved(const QString &id);
     void hostRemoved();
+    void tunnelSaved(const QString &id);
+    void tunnelRemoved();
     void failed(const QString &message);
 
 private:

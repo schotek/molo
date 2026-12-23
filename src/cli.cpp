@@ -107,7 +107,7 @@ int switchTunnel(QCoreApplication &app, const QString &id, bool on) {
         if (asked)
             return;
         asked = true;
-        if (on && (units.states.value(id) == "running" || units.states.value(id) == "starting"))
+        if (on && units.states.contains(id) && units.states[id] != "failed")
             app.quit();
         else if (on)
             tunnels.start(id, false);
@@ -131,6 +131,8 @@ int runCommand(int argc, char *argv[]) {
         return Ssh::askpass(QString::fromLocal8Bit(command));
     if (command == "connect" && argc == 3)
         return Ssh::connect(QString::fromLocal8Bit(argv[2]), QCoreApplication::applicationFilePath());
+    if (command == "sftp" && argc == 3)
+        return Ssh::runSftp(QString::fromLocal8Bit(argv[2]), QCoreApplication::applicationFilePath());
     if (command == "tunnel" && argc == 4) {
         const QByteArray what = argv[2];
         const QString id = QString::fromLocal8Bit(argv[3]);

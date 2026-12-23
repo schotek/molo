@@ -15,7 +15,8 @@ class TunnelUnits;
 class Tunnels : public QObject {
     Q_OBJECT
     // Those that match the backend's filter: id, name, host, from, to, via,
-    // state ("stopped", "starting", "running" or "failed"), error, unverified.
+    // state ("stopped", "starting", "running", "retrying" or "failed"), on (any
+    // but stopped and failed), error, unverified.
     Q_PROPERTY(QVariantList list READ list NOTIFY changed)
     // The same as a model, whose rows stay while a tunnel changes state.
     Q_PROPERTY(QAbstractItemModel *rows READ rows CONSTANT)
@@ -28,7 +29,7 @@ public:
     QVariantList list() const;
     QAbstractItemModel *rows() { return &m_rows; }
     // All of them, whatever the filter.
-    QVariantList all() const;
+    Q_INVOKABLE QVariantList all() const;
     int count() const;
     int runningCount() const;
 
@@ -36,6 +37,8 @@ public:
     // port on the wrong side. Answers with failed when it can't start.
     Q_INVOKABLE void start(const QString &id, bool confirmed);
     Q_INVOKABLE void stop(const QString &id);
+    // After a change, so a running one takes it on.
+    Q_INVOKABLE void restart(const QString &id);
     // Before a host is deleted, whose tunnels would otherwise run on unseen.
     Q_INVOKABLE void stopHost(const QString &host);
 
@@ -55,6 +58,7 @@ private:
     TunnelUnits *m_units;
     // Asked for, but not known to systemd yet.
     QSet<QString> m_pending;
+    QSet<QString> m_restarting;
     // Why one wasn't even tried.
     QHash<QString, QString> m_errors;
     KeyedModel m_rows;
