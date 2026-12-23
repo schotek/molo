@@ -30,6 +30,7 @@
 #include "terminalcolors.h"
 #include "theme.h"
 #include "remote.h"
+#include "serverstats.h"
 #include "translator.h"
 #include "tunnels.h"
 #include "tunnelunits.h"
@@ -1163,6 +1164,71 @@ private slots:
             QVERIFY2(QFile::exists(path), qPrintable(path));
     }
 
+    void aServerSaysHowBusyItIs() {
+        const QByteArray head = "Welcome!\n@\nmolo-stats\nmodel name\t: Some <b>CPU</b>\ncores 4\n";
+        const auto round = [](const char *cpu) {
+            return QByteArray("@\ncpu  ") + cpu + "\nload 0.10 0.20 0.30 1/100 4242\n"
+                   "MemTotal:       1000 kB\nMemFree:         100 kB\nMemAvailable:    750 kB\nSwapTotal:       400 kB\nSwapFree:        300 kB\n"
+                   "Filesystem 1024-blocks Used Available Capacity Mounted on\n"
+                   "/dev/sdb1 9000 900 8100 10% /mnt/big one\nudev 500 0 500 0% /dev\n/dev/loop1 50 50 0 100% /snap/x\n"
+                   "/dev/sda1 1000 390 610 39% /\n/dev/sda1 1000 390 610 39% /also\noverlay 1000 390 610 39% /var/lib/docker/x\n.\n";
+        };
+        ServerStats stats;
+        const QByteArray first = head + round("100 0 100 700 100 0 0 0 50 0");
+        // In pieces, as it may come.
+        for (const char c : first)
+            stats.take(QByteArray(1, c));
+        QCOMPARE(stats.values()["model"].toString(), QString("Some <b>CPU</b>"));
+        QCOMPARE(stats.values()["cores"].toInt(), 4);
+        QCOMPARE(stats.values()["cpu"].toDouble(), -1.0);
+        QCOMPARE(stats.values()["load"].toString(), QString("0.10  0.20  0.30"));
+        QCOMPARE(stats.values()["memoryUsed"].toDouble(), 250.0 * 1024);
+        QCOMPARE(stats.values()["swapUsed"].toDouble(), 100.0 * 1024);
+        const QVariantList disks = stats.values()["disks"].toList();
+        QCOMPARE(disks.size(), 2);
+        QCOMPARE(disks[0].toMap()["place"].toString(), QString("/"));
+        QCOMPARE(disks[0].toMap()["share"].toDouble(), 0.39);
+        QCOMPARE(disks[1].toMap()["place"].toString(), QString("/mnt/big one"));
+        // 100 more ticks, 25 of them busy.
+        stats.take(round("120 0 105 770 105 0 0 0 50 0"));
+        QCOMPARE(stats.values()["cpu"].toDouble(), 0.25);
+
+        // The real thing, on this computer.
+        QProcess shell;
+        shell.start("sh", {"-c", ServerStats::script()});
+        QVERIFY(shell.waitForStarted());
+        ServerStats here;
+        QTRY_VERIFY_WITH_TIMEOUT((shell.waitForReadyRead(50), here.take(shell.readAllStandardOutput()), here.values()["cpu"].toDouble() >= 0
+                                  && here.values().contains("cpu")), 8000);
+        QVERIFY(here.values()["memoryTotal"].toDouble() > here.values()["memoryUsed"].toDouble() && here.values()["cores"].toInt() > 0);
+        shell.kill();
+        shell.waitForFinished();
+    }
+
+    void onlyAServerThatCanTellIsAsked() {
+        QTemporaryDir dir;
+        const QString program = dir.filePath("molo"), log = dir.filePath("log");
+        QVERIFY(write(program, "#!/bin/bash\necho \"$2\" >> '" + log.toUtf8() + "'\n[ \"$2\" = router ] && exit 1\nexit 255\n"));
+        QVERIFY(QFile::setPermissions(program, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+        ServerStats stats;
+        stats.setProperty("program", program);
+        stats.setHost("router");
+        QTRY_VERIFY(stats.unsupported());
+        // Without a connection it waits for one, which a socket tells of.
+        stats.setHost("later");
+        QVERIFY(!stats.unsupported());
+        QTRY_VERIFY(lines(log) >= 2);
+        QTest::qWait(700);
+        const int before = lines(log);
+        QVERIFY(!stats.unsupported());
+        QFile socket(Ssh::runtimeDirectory() + "/stats-test");
+        QVERIFY(socket.open(QIODevice::WriteOnly));
+        QTRY_VERIFY(lines(log) > before);
+        socket.remove();
+        stats.setHost("router");
+        QVERIFY(stats.unsupported());
+    }
+
     void aTunnelHasAnAddressForTheBrowser() {
         Tunnel tunnel{"t", "", "1", false, "127.0.0.1", 9000, "10.0.0.5", 80, false};
         QCOMPARE(Browse::url(tunnel, false), QString("http://localhost:9000"));
@@ -1378,12 +1444,14 @@ private slots:
         const QString program = dir.path() + "/molo";
         // Stands in for `molo connect <id>`: logs what is typed until "bye",
         // or until it is hung up.
-        QVERIFY(write(program, "#!/bin/bash\n[ \"$1\" = sftp ] && exec " + sftpServer.toUtf8() + "\nlog='" + log.toUtf8() + "'\ntrap 'echo \"hup $2\" >> \"$log\"; exit' HUP\necho \"$1 $2\" >> \"$log\"\nprintf '\\033]2;molo:login:password\\007'; sleep 0.6; printf '\\033]2;molo:ready\\007'\n"
+        QVERIFY(write(program, "#!/bin/bash\n[ \"$1\" = sftp ] && exec " + sftpServer.toUtf8() + "\n"
+                               "if [ \"$1\" = stats ]; then echo molo-stats; echo cores 2; for i in 1 2 3 4 5 6 7 8 9; do echo @; echo \"cpu $((i * 95)) 0 0 $((i * 5)) 0 0 0 0\"; echo load 1 2 3 4; echo MemTotal: 100 kB; echo MemAvailable: 60 kB; echo /dev/x 10 5 5 50% /; echo .; sleep 1; done; exit; fi\n"
+                               "log='" + log.toUtf8() + "'\ntrap 'echo \"hup $2\" >> \"$log\"; exit' HUP\necho \"$1 $2\" >> \"$log\"\nprintf '\\033]2;molo:login:password\\007'; sleep 0.6; printf '\\033]2;molo:ready\\007'\n"
                                "echo READY-$2\nwhile read -r line; do echo \"$2 typed $line\" >> \"$log\"; [ \"$line\" = bye ] && exit; done\n"));
         QVERIFY(QFile::setPermissions(program, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
         auto logged = [&] { QFile f(log); return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()) : QString(); };
         Store store;
-        store.hosts << Host{"1", "alpha", "10.0.0.1", 22, "root", ""} << Host{"2", "beta", "10.0.0.2", 22, "root", ""};
+        store.hosts << Host{"1", "alpha", "10.0.0.1", 22, "root", "", true} << Host{"2", "beta", "10.0.0.2", 22, "root", ""};
         store.tunnels << Tunnel{"t", "db", "1", false, "127.0.0.1", 28431, "localhost", 5432, false}
                       << Tunnel{"u", "back", "1", true, "127.0.0.1", 9443, "localhost", 9443, true};
         QString error;
@@ -1403,6 +1471,7 @@ private slots:
         Remote remote;
         FileBrowser::registerType();
         LocalFolder::registerType();
+        ServerStats::registerType();
 
         TerminalColors terminalColors(&theme);
         QQmlApplicationEngine engine;
@@ -1490,6 +1559,13 @@ private slots:
             QTRY_VERIFY(search->hasActiveFocus());
         }
 
+        // Only a host AI may use says so.
+        QVariantMap allowed = backend.host("1");
+        allowed["ai"] = true;
+        backend.saveHost(allowed, "", false);
+        QTRY_VERIFY(item(window->contentItem(), "ai-1") && item(window->contentItem(), "ai-1")->isVisible());
+        QVERIFY(!item(window->contentItem(), "ai-2")->isVisible());
+
         // Nothing is marked until the arrows are used, and Enter alone does nothing.
         auto *hostList = item(window->contentItem(), "list");
         QCOMPARE(hostList->property("current").toInt(), -1);
@@ -1513,6 +1589,13 @@ private slots:
         QVERIFY(connecting);
         QTRY_VERIFY(connecting->isVisible() && item(connecting, "phase")->property("text").toString().contains("password"));
         QTRY_VERIFY(!connecting->isVisible());
+        // Then the line under it says how busy the server is.
+        auto *line = item(window->contentItem(), "stats");
+        QTRY_VERIFY(line && line->isVisible());
+        QTRY_COMPARE_WITH_TIMEOUT(item(item(line, "cpu"), "share")->property("text").toString(), QString("95%"), 5000);
+        QCOMPARE(item(item(line, "memory"), "share")->property("text").toString(), QString("40%"));
+        QCOMPARE(item(item(line, "disk-0"), "share")->property("text").toString(), QString("50%"));
+        QVERIFY(line->height() < 30);
         // The terminal wears the theme, and follows a switch while connected.
         auto corner = [&] {
             auto *t = terminal(beta);

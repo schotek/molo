@@ -67,6 +67,11 @@ makes way as soon as ssh asks or reports something.
 Terminals of one host share a connection, so only the first one logs in. It
 stays open for a minute after the last one closes.
 
+A thin line under the terminal says how busy the server is, every second: its processor,
+memory, swap and disks. Point at one for more. The numbers come over the connection that is
+open already, from a small command that runs there as long as the host is in front. A server
+that isn't Linux, or runs no commands, has no such line.
+
 ## Files
 
 The folder on a host's row, or Ctrl+Shift+O, opens a two-panel file manager in a
@@ -126,7 +131,7 @@ on stdin and stdout, so an AI client can use your servers. For Claude Code:
     claude mcp add --scope user molo -- molo mcp
 
 It reaches only hosts with `Allow AI to use it` ticked in their dialog, which no
-host has at first, not even after an import. It can list them and their tunnels,
+host has at first, not even after an import. The list marks those that have it with `AI`. It can list them and their tunnels,
 list folders and read files without asking. Before it runs a command, writes a
 file, copies something either way or switches a tunnel, a window shows exactly
 what is to happen; Esc denies, Ctrl+Enter allows, and no answer in five minutes is a

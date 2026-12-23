@@ -2,6 +2,7 @@
 
 #include <QDir>
 #include <QFile>
+#include <QProcess>
 #include <QRegularExpression>
 #include <QStandardPaths>
 #include <cerrno>
@@ -376,4 +377,24 @@ int Ssh::runCommand(const QString &hostId, const QString &command, const QString
     // arguments() has, keeps ssh from looking for any after it.
     return become(*host, QStringList{"-T", "-o", "NumberOfPasswordPrompts=1", "-o", "ConnectTimeout=20"}
                              + arguments(*host, Store::defaultDirectory(), runtimeDirectory()) + QStringList{command}, program);
+}
+
+int Ssh::runStats(const QString &hostId, const QString &command, const QString &program) {
+    Store store;
+    if (!loadStore(&store))
+        return 1;
+    const Host *host = store.host(hostId);
+    if (!host)
+        return 1;
+    const QStringList there = arguments(*host, Store::defaultDirectory(), runtimeDirectory());
+    QProcess check;
+    check.setStandardErrorFile(QProcess::nullDevice());
+    check.start("ssh", QStringList{"-O", "check"} + there);
+    if (!check.waitForFinished(5000) || check.exitStatus() != QProcess::NormalExit || check.exitCode() != 0)
+        return 255;
+    setsid();
+    // If the connection went just now, ssh would make one of its own. Then it
+    // has no way to log in, so nothing is asked and no password is sent.
+    return become(*host, QStringList{"-T", "-o", "BatchMode=yes", "-o", "PreferredAuthentications=none", "-o", "ConnectTimeout=5",
+                                     "-o", "ControlMaster=no"} + there + QStringList{command}, program);
 }

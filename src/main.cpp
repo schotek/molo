@@ -17,6 +17,7 @@
 #include "localfolder.h"
 #include "portalfilepicker.h"
 #include "remote.h"
+#include "serverstats.h"
 #include "terminalcolors.h"
 #include "theme.h"
 #include "translator.h"
@@ -62,6 +63,7 @@ int main(int argc, char *argv[]) {
     Workspace::registerType();
     FileBrowser::registerType();
     LocalFolder::registerType();
+    ServerStats::registerType();
     // Outlives the engine, whose bindings read it to the end.
     TerminalColors terminalColors(&theme);
 

@@ -68,7 +68,7 @@ QVariantList Backend::hosts() const {
         if (host.port != 22)
             detail += ':' + QString::number(host.port);
         if (matches(host.name() + ' ' + detail))
-            shown << QVariantMap{{"id", host.id}, {"name", host.name()}, {"detail", detail}};
+            shown << QVariantMap{{"id", host.id}, {"name", host.name()}, {"detail", detail}, {"ai", host.ai}};
     }
     return shown;
 }

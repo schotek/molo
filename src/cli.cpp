@@ -21,6 +21,7 @@
 #include "importer.h"
 #include "mcp.h"
 #include "secrets.h"
+#include "serverstats.h"
 #include "ssh.h"
 #include "store.h"
 #include "translator.h"
@@ -283,6 +284,8 @@ int runCommand(int argc, char *argv[]) {
     }
     if (command == "exec" && argc == 4)
         return Ssh::runCommand(QString::fromLocal8Bit(argv[2]), QString::fromLocal8Bit(argv[3]), QCoreApplication::applicationFilePath());
+    if (command == "stats" && argc == 3)
+        return Ssh::runStats(QString::fromLocal8Bit(argv[2]), ServerStats::script(), QCoreApplication::applicationFilePath());
     if (command == "mcp" && argc == 2)
         return serveMcp(app);
     if (command == "watch" && argc == 2)

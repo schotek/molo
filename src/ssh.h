@@ -57,6 +57,10 @@ int runSftp(const QString &hostId, const QString &program, bool progress = false
 // Runs one command there, for `molo mcp`. It asks nothing either.
 int runCommand(const QString &hostId, const QString &command, const QString &program);
 
+// `molo stats <id>`: prints how busy the server is, over a connection that is
+// open already. Without one it ends with 255, and never logs in.
+int runStats(const QString &hostId, const QString &command, const QString &program);
+
 // ssh runs Molo with the question as its argument and reads the answer from
 // stdout. The keyring answers the first password question; anything else, or a
 // password the server refused, is asked in the terminal.

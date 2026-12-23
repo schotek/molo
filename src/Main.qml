@@ -419,11 +419,40 @@ ApplicationWindow {
                             anchors.verticalCenter: parent.verticalCenter
                             spacing: 1
 
-                            Label {
+                            Row {
+                                id: title
                                 Layout.fillWidth: true
-                                text: row.modelData.name
-                                textFormat: Text.PlainText
-                                elide: Text.ElideRight
+                                spacing: 8
+                                Label {
+                                    // As wide as the name, so the badge is right behind it.
+                                    width: Math.min(Math.ceil(implicitWidth), title.width - (badge.visible ? badge.width + title.spacing : 0))
+                                    text: row.modelData.name
+                                    textFormat: Text.PlainText
+                                    elide: Text.ElideRight
+                                }
+                                // AI may use this one.
+                                Rectangle {
+                                    id: badge
+                                    objectName: "ai-" + row.modelData.id
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    visible: row.modelData.ai
+                                    width: Math.ceil(aiText.implicitWidth) + 8
+                                    height: 15
+                                    radius: Math.min(4, theme.radius)
+                                    color: "transparent"
+                                    border.color: theme.accent
+                                    Label {
+                                        id: aiText
+                                        anchors.centerIn: parent
+                                        text: qsTr("AI")
+                                        font.pixelSize: 10
+                                        font.bold: true
+                                    }
+                                    HoverHandler { id: aiHover }
+                                    ToolTip.visible: aiHover.hovered
+                                    ToolTip.delay: 600
+                                    ToolTip.text: qsTr("AI is allowed to use it")
+                                }
                             }
                             Label {
                                 Layout.fillWidth: true
@@ -829,6 +858,13 @@ ApplicationWindow {
                         }
                         TapHandler { onTapped: noticeText.text = "" }
                     }
+                }
+
+                StatsBar {
+                    objectName: "statsBar"
+                    Layout.fillWidth: true
+                    size: win.size
+                    hostId: win.inFiles || workspace.liveHosts[workspace.focusedHost] !== undefined ? workspace.focusedHost : ""
                 }
             }
         }
