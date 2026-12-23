@@ -1,0 +1,18 @@
+{
+  "Cancel": "Zrušit",
+  "Close": "Zavřít",
+  "Connect again": "Připojit znovu",
+  "Connect to the selected host": "Připojit k vybranému hostu",
+  "Copy from the terminal": "Kopírovat z terminálu",
+  "Disconnect": "Odpojit",
+  "Disconnect from %1? Whatever is running in the terminal ends.": "Odpojit od %1? Co běží v terminálu, skončí.",
+  "Disconnected": "Odpojeno",
+  "No host matches": "Nic neodpovídá",
+  "No hosts yet. Import them in a terminal: %1": "Zatím žádné hosty. Naimportuj je v terminálu: %1",
+  "Paste into the terminal": "Vložit do terminálu",
+  "Pick a host and press Enter": "Vyber hosta a stiskni Enter",
+  "Quit": "Ukončit",
+  "Search hosts": "Hledat hosty",
+  "Show or hide the shortcuts": "Zobrazit nebo skrýt zkratky",
+  "The hosts can't be read: %1": "Hosty nelze načíst: %1"
+}

@@ -1,0 +1,18 @@
+{
+  "Cancel": "Cancel",
+  "Close": "Close",
+  "Connect again": "Connect again",
+  "Connect to the selected host": "Connect to the selected host",
+  "Copy from the terminal": "Copy from the terminal",
+  "Disconnect": "Disconnect",
+  "Disconnect from %1? Whatever is running in the terminal ends.": "Disconnect from %1? Whatever is running in the terminal ends.",
+  "Disconnected": "Disconnected",
+  "No host matches": "No host matches",
+  "No hosts yet. Import them in a terminal: %1": "No hosts yet. Import them in a terminal: %1",
+  "Paste into the terminal": "Paste into the terminal",
+  "Pick a host and press Enter": "Pick a host and press Enter",
+  "Quit": "Quit",
+  "Search hosts": "Search hosts",
+  "Show or hide the shortcuts": "Show or hide the shortcuts",
+  "The hosts can't be read: %1": "The hosts can't be read: %1"
+}

@@ -1,0 +1,47 @@
+#pragma once
+
+#include <QList>
+#include <QString>
+
+struct Host {
+    QString id;
+    QString label;
+    QString address;
+    int port = 22;
+    QString username;
+    // Names the password in the keyring; several hosts may share one.
+    QString identity;
+
+    // Termius lets a host go without a name.
+    QString name() const { return label.isEmpty() ? address : label; }
+};
+
+struct Tunnel {
+    QString id;
+    QString label;
+    QString host;
+    bool remote = false;
+    QString bindAddress;
+    int bindPort = 0;
+    QString targetAddress;
+    int targetPort = 0;
+    // The direction was guessed from the export and nobody has confirmed it.
+    bool unverified = false;
+};
+
+// Everything Molo knows apart from passwords, which live in the keyring.
+struct Store {
+    QList<Host> hosts;
+    QList<Tunnel> tunnels;
+
+    const Host *host(const QString &id) const;
+
+    // MOLO_DATA_DIR, or ~/.local/share/molo.
+    static QString defaultDirectory();
+    static QString file(const QString &directory) { return directory + "/hosts.json"; }
+
+    // A missing file is an empty store; a damaged one is an error, so it is
+    // never mistaken for "no hosts" and written over.
+    static bool load(const QString &directory, Store *store, QString *error);
+    bool save(const QString &directory, QString *error) const;
+};

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Molo
+Comment=SSH hosts and terminals
+Comment[cs]=SSH hosty a terminály
+Exec=molo
+Icon=molo
+Terminal=false
+Categories=Network;RemoteAccess;
+StartupWMClass=molo
