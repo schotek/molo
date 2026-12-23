@@ -33,7 +33,7 @@ int main(int argc, char *argv[]) {
 
     QGuiApplication app(argc, argv);
     app.setApplicationName("molo");
-    app.setApplicationVersion("0.1.0");
+    app.setApplicationVersion(MOLO_VERSION);
 
     const QString wanted = argc > 2 ? QString::fromLocal8Bit(argv[2]) : QString();
     if (argc > 1 && Remote::forward(wanted))

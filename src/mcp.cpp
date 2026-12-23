@@ -22,7 +22,7 @@ namespace {
 const QString modern = "2026-07-28";
 const QStringList legacy{"2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"};
 const QString metaPrefix = "io.modelcontextprotocol/";
-const QJsonObject self{{"name", "molo"}, {"title", "Molo"}, {"version", "0.1.0"}};
+const QJsonObject self{{"name", "molo"}, {"title", "Molo"}, {"version", MOLO_VERSION}};
 const QString instructions =
     "Molo reaches the user's SSH servers. Only hosts the user has allowed for AI are listed; the user allows one in Molo's window, "
     "in the host's dialog. Commands, writing files, transfers and switching tunnels are put to the user in a window first, so a call may take "

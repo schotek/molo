@@ -296,7 +296,7 @@ int runCommand(int argc, char *argv[]) {
     if (command == "export" && (argc == 3 || encrypt))
         return exportTo(QString::fromLocal8Bit(argv[2]), encrypt);
     if (command == "--version") {
-        puts("molo 0.1.0");
+        puts("molo " MOLO_VERSION);
         return 0;
     }
     const bool help = command == "--help";

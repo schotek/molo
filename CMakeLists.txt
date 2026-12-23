@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(molo LANGUAGES CXX)
+project(molo VERSION 0.1.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -24,10 +24,10 @@ target_include_directories(molo_core PUBLIC src)
 target_link_libraries(molo_core PUBLIC
   Qt6::Core Qt6::Gui Qt6::Network Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::DBus PkgConfig::SECRET PkgConfig::CRYPTO)
 target_compile_options(molo_core PUBLIC -Wall -Wextra)
+target_compile_definitions(molo_core PUBLIC MOLO_VERSION="${PROJECT_VERSION}")
 
 add_executable(molo src/main.cpp src/resources.qrc)
 target_link_libraries(molo PRIVATE molo_core)
-
 # The tests load the real Main.qml, so they carry the resources too.
 enable_testing()
 add_executable(molo_tests tests/molo_tests.cpp src/resources.qrc)

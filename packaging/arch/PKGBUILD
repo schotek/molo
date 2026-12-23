@@ -1,0 +1,48 @@
+# Molo for Arch Linux and Arch Linux ARM, and so for Omarchy.
+#
+# Build GitHub's master:        makepkg -si
+# Build this checkout's HEAD:   MOLO_SOURCE="git+file://$(git rev-parse --show-toplevel)" makepkg -si
+pkgname=molo
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="SSH hosts, terminals, files and tunnels for Omarchy"
+arch=('x86_64' 'aarch64')
+url="https://github.com/schotek/molo"
+license=('MIT')
+depends=('glibc' 'hicolor-icon-theme' 'libgcc' 'libsecret' 'libstdc++' 'openssh' 'openssl' 'qmltermwidget'
+         'qt6-base' 'qt6-declarative' 'qt6-svg' 'qt6-wayland' 'systemd' 'xdg-utils')
+makedepends=('cmake' 'git')
+optdepends=('gnome-keyring: keeps the passwords, unless another keyring does'
+            'omarchy: the bar widget')
+options=('!debug')
+source=("$pkgname::${MOLO_SOURCE:-git+https://github.com/schotek/molo.git}")
+sha256sums=('SKIP')
+
+pkgver() {
+  cd "$pkgname"
+  local version
+  version=$(sed -n 's/^project(molo VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+  # A release has the plain version; anything else counts commits.
+  if [[ "$(git tag --points-at HEAD)" == "v$version" ]]; then
+    printf '%s' "$version"
+  else
+    printf '%s.r%s.g%s' "$version" "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+  fi
+}
+
+build() {
+  cd "$pkgname"
+  bin/build
+}
+
+check() {
+  cd "$pkgname"
+  bin/test
+}
+
+package() {
+  cd "$pkgname"
+  DESTDIR="$pkgdir" cmake --install build --prefix /usr
+  install -d "$pkgdir/usr/share/molo"
+  cp -r --no-preserve=ownership plugin "$pkgdir/usr/share/molo/"
+}

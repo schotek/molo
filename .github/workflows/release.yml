@@ -1,0 +1,91 @@
+# Builds the packages for x86_64 and aarch64. A pushed tag v<version> also
+# publishes them as a release; started by hand, it only builds them.
+name: Packages
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    env:
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          path: molo
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check that the tag is the version
+        if: github.ref_type == 'tag'
+        run: |
+          version=$(sed -n 's/^project(molo VERSION \([0-9.]*\).*/\1/p' molo/CMakeLists.txt)
+          [[ "$GITHUB_REF_NAME" == "v$version" ]] || { echo "::error::The tag is $GITHUB_REF_NAME, but CMakeLists.txt says $version"; exit 1; }
+
+      # Omarchy's own build environment, from its stable channel: a package
+      # built with a newer Qt than people have wouldn't start for them.
+      - uses: actions/checkout@v7.0.1
+        with:
+          repository: omacom/omarchy-pkgs
+          ref: 43e267ec8597f17689bffdb34bb3ff3bb1d6ab77
+          path: omarchy-pkgs
+          persist-credentials: false
+
+      - name: Build the build environment
+        env:
+          CONTAINER_ENGINE: docker
+        run: omarchy-pkgs/bin/builder-image build --arch "$ARCH" --mirror stable --tag molo-builder
+
+      - name: Build and test the package
+        run: |
+          install -d -m 777 out
+          docker run --rm -v "$PWD/molo:/molo:ro" -v "$PWD/out:/out" -e PACKAGER="Molo <$GITHUB_SERVER_URL/$GITHUB_REPOSITORY>" molo-builder bash -euc '
+            git config --global --add safe.directory "*"
+            cp -r /molo ~/molo
+            cp -r ~/molo/packaging/arch ~/package
+            cd ~/package
+            sudo pacman -Syu --noconfirm
+            MOLO_SOURCE="git+file://$HOME/molo#commit=$(git -C ~/molo rev-parse HEAD)" PKGDEST=/out makepkg -s --noconfirm
+            sudo pacman -U --noconfirm /out/*.pkg.tar.zst
+            molo --version'
+
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: molo-${{ matrix.arch }}
+          path: out/*.pkg.tar.zst
+          if-no-files-found: error
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          path: packages
+          merge-multiple: true
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cd packages
+          sha256sum -- *.pkg.tar.zst > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "Molo ${GITHUB_REF_NAME#v}" --generate-notes -- *.pkg.tar.zst SHA256SUMS

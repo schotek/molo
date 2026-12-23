@@ -5,6 +5,28 @@ opens them with the system's `ssh`; passwords live in the desktop's keyring.
 
 ![Two terminals of one host, side by side](docs/terminals.png)
 
+## Install
+
+Each [release](https://github.com/schotek/molo/releases) has a package for `x86_64` and one
+for `aarch64` (`uname -m` says which is yours). Download it and install it with pacman, which
+brings what Molo needs:
+
+    sudo pacman -U molo-<version>-<arch>.pkg.tar.zst
+
+Molo is then in the app launcher. To have its [widget](#bar-widget) in the bar too:
+
+    ln -s /usr/share/molo/plugin/schotek.molo ~/.config/omarchy/plugins/
+    omarchy bar put schotek.molo --section centerEnd --index 0
+
+A new version installs the same way, over the old one; run `omarchy-restart-shell` after it
+for the new widget. The packages aren't signed; `SHA256SUMS` in the release has their
+checksums. To remove Molo:
+
+    omarchy plugin remove schotek.molo
+    sudo pacman -R molo
+
+Hosts stay in `~/.local/share/molo` and passwords in the keyring.
+
 ## Export and import
 
 `⋮` beside the search writes hosts, tunnels, their passwords and the keys of
@@ -29,6 +51,9 @@ do the same in a terminal, and ask for the password there or read it from a pipe
 reads a decrypted Termius export (`termius.json`, `secrets.json`,
 `known_hosts`). Hosts and tunnels go to `~/.local/share/molo/hosts.json`,
 passwords only to the keyring.
+
+Molo is an independent project. It isn't made, endorsed or supported by Termius, whose name
+is used here only to say what the import reads.
 
 ## Hosts
 
@@ -115,12 +140,13 @@ files. A server that is new wants a terminal in Molo first.
 ## Bar widget
 
 `plugin/schotek.molo` is an Omarchy bar widget: how many tunnels are on, and a
-panel that searches hosts and tunnels, connects and switches.
-
-![The panel under the widget](docs/widget.png)
+panel that searches hosts and tunnels, connects and switches. [Install](#install) says how to
+put it there from the package; from a checkout it is
 
     ln -s "$PWD/plugin/schotek.molo" ~/.config/omarchy/plugins/
     omarchy bar put schotek.molo --section centerEnd --index 0
+
+![The panel under the widget](docs/widget.png)
 
 ## Shortcuts
 
@@ -150,3 +176,8 @@ tests also use the `sftp-server` of `openssh`.
     bin/build
     bin/test
     cmake --install build --prefix ~/.local
+
+A build in `~/.local` goes before the package; `xargs rm < build/install_manifest.txt` removes it.
+
+`packaging/arch` has the `PKGBUILD`. Pushing a tag `v<version>`, the same as in `CMakeLists.txt`,
+builds both packages on GitHub and publishes them as a release.

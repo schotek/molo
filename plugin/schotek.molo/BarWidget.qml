@@ -18,7 +18,9 @@ BarWidget {
   implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
 
-  property string program: Quickshell.env("HOME") + "/.local/bin/molo"
+  // The package puts molo in /usr/bin, a build of one's own in ~/.local/bin,
+  // which the shell's PATH may lack. The latter wins.
+  property var program: ["env", "PATH=" + Quickshell.env("HOME") + "/.local/bin:" + (Quickshell.env("PATH") || "/usr/bin"), "molo"]
 
   property var hosts: []
   property var tunnels: []
@@ -70,7 +72,7 @@ BarWidget {
 
   Process {
     id: watcher
-    command: [root.program, "watch"]
+    command: root.program.concat(["watch"])
     running: true
     stdout: SplitParser { onRead: function(data) { root.ingest(data) } }
     onExited: function(exitCode) {
@@ -104,14 +106,14 @@ BarWidget {
     if (job.running) return
     var on = root.isOn(tunnel.state)
     job.said = ""
-    job.command = [root.program, "tunnel", on ? "stop" : "start", tunnel.id]
+    job.command = root.program.concat(["tunnel", on ? "stop" : "start", tunnel.id])
     job.running = true
   }
 
   // Starts the window, or uses the one that is open.
   function openHost(id) {
     root.close()
-    Util.execArgv(["uwsm-app", "--", root.program, "open"].concat(id ? [id] : []))
+    Util.execArgv(["uwsm-app", "--"].concat(root.program, ["open"], id ? [id] : []))
   }
 
   function activate(row) {
