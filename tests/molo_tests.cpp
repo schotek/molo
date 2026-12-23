@@ -11,6 +11,7 @@
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QRegularExpression>
+#include <QTcpServer>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -20,7 +21,10 @@
 #include "store.h"
 #include "terminalcolors.h"
 #include "theme.h"
+#include "remote.h"
 #include "translator.h"
+#include "tunnels.h"
+#include "tunnelunits.h"
 #include "workspace.h"
 
 namespace {
@@ -185,6 +189,25 @@ struct FakeKeyring {
                     passwords.remove(identity);
                     return true;
                 }};
+    }
+};
+
+// A systemd that does as the test says.
+struct FakeUnits : TunnelUnits {
+    QStringList log;
+    void start(const QString &tunnel) override { log << "start " + tunnel; }
+    void stop(const QString &tunnel) override {
+        log << "stop " + tunnel;
+        set(tunnel, {});
+    }
+    QString lastWords(const QString &) const override { return "ssh said no"; }
+    void set(const QString &tunnel, const QString &state) {
+        if (state.isEmpty())
+            states.remove(tunnel);
+        else
+            states[tunnel] = state;
+        known = true;
+        emit changed();
     }
 };
 
@@ -660,6 +683,89 @@ private slots:
         QCOMPARE(file.readAll(), QByteArray("{ broken"));
     }
 
+    void tunnelArgumentsKeepToThemselves() {
+        const Host host{"1", "", "10.0.0.1", 22, "root", ""};
+        QStringList arguments = Ssh::tunnelArguments(Tunnel{"t", "", "1", false, "127.0.0.1", 9000, "::1", 5432, false}, host, "/data");
+        QCOMPARE(arguments.mid(0, 3), QStringList({"-N", "-L", "127.0.0.1:9000:[::1]:5432"}));
+        // ssh goes by the first of each: no shared connection, one password.
+        QVERIFY(arguments.indexOf("ControlPath=none") < arguments.lastIndexOf(QRegularExpression("^ControlPath=.*%C.*")));
+        QVERIFY(arguments.contains("ExitOnForwardFailure=yes"));
+        arguments = Ssh::tunnelArguments(Tunnel{"t", "", "1", true, "127.0.0.1", 9443, "localhost", 443, false}, host, "/data");
+        QCOMPARE(arguments.mid(1, 2), QStringList({"-R", "127.0.0.1:9443:localhost:443"}));
+        QVERIFY(SystemdUnits::validId("a-1"));
+        QVERIFY(!SystemdUnits::validId("a b") && !SystemdUnits::validId("../x") && !SystemdUnits::validId(""));
+    }
+
+    void tunnelsStartUnlessSomethingIsInTheWay() {
+        QTemporaryDir dir;
+        // A port this test holds, and one that was free a moment ago.
+        QTcpServer busy, spare;
+        QVERIFY(busy.listen(QHostAddress::LocalHost) && spare.listen(QHostAddress::LocalHost));
+        const int taken = busy.serverPort(), free = spare.serverPort();
+        spare.close();
+        Store store;
+        store.hosts << Host{"1", "server", "10.0.0.1", 22, "root", ""};
+        store.tunnels << Tunnel{"a", "db", "1", false, "127.0.0.1", free, "localhost", 5432, false}
+                      << Tunnel{"b", "db copy", "1", false, "127.0.0.1", free, "localhost", 5433, false}
+                      << Tunnel{"c", "web", "1", false, "127.0.0.1", taken, "localhost", 80, false}
+                      << Tunnel{"d", "back", "1", true, "127.0.0.1", 9443, "localhost", 9443, true};
+        QString error;
+        QVERIFY(store.save(dir.path(), &error));
+        Backend backend(dir.path(), "true", FakeKeyring().keyring());
+        FakeUnits units;
+        Tunnels tunnels(&backend, &units);
+        QSignalSpy failed(&tunnels, &Tunnels::failed);
+        auto get = [&](const QString &id) {
+            for (const QVariant &tunnel : tunnels.all())
+                if (tunnel.toMap()["id"] == id)
+                    return tunnel.toMap();
+            return QVariantMap();
+        };
+        QCOMPARE(get("a")["from"].toString(), QStringLiteral("localhost:%1").arg(free));
+        QCOMPARE(get("d")["from"].toString(), QString("server:9443"));
+
+        tunnels.start("a", false);
+        QCOMPARE(units.log, QStringList("start a"));
+        QCOMPARE(get("a")["state"].toString(), QString("starting"));
+        units.set("a", "running");
+        QCOMPARE(get("a")["state"].toString(), QString("running"));
+        QCOMPARE(tunnels.runningCount(), 1);
+        tunnels.start("a", false);
+        QCOMPARE(units.log.size(), 1);
+
+        // The one in the way is named.
+        tunnels.start("b", false);
+        QCOMPARE(failed.size(), 1);
+        QVERIFY(get("b")["error"].toString().contains("tunnel db"));
+        tunnels.start("c", false);
+        QVERIFY(get("c")["error"].toString().contains(QString::number(taken)));
+        // Nobody knows where this one goes, so it takes a yes.
+        tunnels.start("d", false);
+        QCOMPARE(failed.size(), 3);
+        QCOMPARE(units.log.size(), 1);
+        tunnels.start("d", true);
+        QCOMPARE(units.log.last(), QString("start d"));
+
+        // A port that has come free is no longer an error.
+        busy.close();
+        tunnels.start("c", false);
+        QCOMPARE(get("c")["state"].toString(), QString("starting"));
+        units.set("c", "failed");
+        QCOMPARE(get("c")["error"].toString(), QString("ssh said no"));
+
+        backend.setFilter("web");
+        QCOMPARE(tunnels.list().size(), 1);
+        QCOMPARE(tunnels.rows()->rowCount(), 1);
+        QCOMPARE(tunnels.all().size(), 4);
+        backend.setFilter("");
+        QCOMPARE(tunnels.rows()->rowCount(), 4);
+        QCOMPARE(tunnels.rows()->index(1, 0).data(Qt::UserRole).toMap()["id"].toString(), QString("a"));
+
+        tunnels.stopHost("1");
+        QVERIFY(units.log.contains("stop a") && units.log.contains("stop c"));
+        QCOMPARE(tunnels.runningCount(), 0);
+    }
+
     void windowDoesItsJob() {
         // A temp language and theme, so the test never depends on the desktop's.
         QTemporaryDir dir;
@@ -673,6 +779,8 @@ private slots:
         auto logged = [&] { QFile f(log); return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()) : QString(); };
         Store store;
         store.hosts << Host{"1", "alpha", "10.0.0.1", 22, "root", ""} << Host{"2", "beta", "10.0.0.2", 22, "root", ""};
+        store.tunnels << Tunnel{"t", "db", "1", false, "127.0.0.1", 28431, "localhost", 5432, false}
+                      << Tunnel{"u", "back", "1", true, "127.0.0.1", 9443, "localhost", 9443, true};
         QString error;
         QVERIFY(store.save(dir.path() + "/data", &error));
 
@@ -685,6 +793,9 @@ private slots:
         Backend backend(dir.path() + "/data", program, keys.keyring());
         Workspace workspace;
         Workspace::registerType();
+        FakeUnits units;
+        Tunnels tunnels(&backend, &units);
+        Remote remote;
 
         TerminalColors terminalColors(&theme);
         QQmlApplicationEngine engine;
@@ -697,6 +808,8 @@ private slots:
         engine.rootContext()->setContextProperty("theme", &theme);
         engine.rootContext()->setContextProperty("backend", &backend);
         engine.rootContext()->setContextProperty("workspace", &workspace);
+        engine.rootContext()->setContextProperty("tunnels", &tunnels);
+        engine.rootContext()->setContextProperty("remote", &remote);
         engine.rootContext()->setContextProperty("terminalColors", &terminalColors);
         terminalColors.attach(&engine);
         engine.load(QUrl("qrc:/Main.qml"));
@@ -854,6 +967,31 @@ private slots:
         QTRY_VERIFY(gone(dialog));
         QCOMPARE(backend.hostCount(), 3);
         QTRY_VERIFY(terminal(second)->hasActiveFocus());
+
+        // Tunnels: Enter switches one, and an unverified one asks first.
+        QTest::keyClick(window, Qt::Key_P, shift);
+        QTRY_VERIFY(search->hasActiveFocus());
+        type("db");
+        QTest::keyClick(window, Qt::Key_Return);
+        QCOMPARE(units.log, QStringList("start t"));
+        units.set("t", "running");
+        QTRY_VERIFY(item(window->contentItem(), "tunnel-t"));
+        QTRY_COMPARE(item(item(window->contentItem(), "tunnel-t"), "lamp")->property("color").value<QColor>(), theme.accent());
+        QTest::keyClick(window, Qt::Key_Return);
+        QCOMPARE(units.log.last(), QString("stop t"));
+        search->setProperty("text", "back");
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(confirm->property("opened").toBool());
+        QCOMPARE(units.log.size(), 2);
+        QTest::keyClick(window, Qt::Key_Return);
+        QCOMPARE(units.log.last(), QString("start u"));
+        QTRY_VERIFY(gone(confirm));
+        search->setProperty("text", "");
+
+        // The widget asks for a host that is open: no second one.
+        emit remote.requested("2");
+        QCOMPARE(workspace.focusedHost(), QString("2"));
+        QCOMPARE(workspace.liveCount(), 2);
 
         // Renaming a connected host renames its tab; deleting asks.
         QTest::keyClick(window, Qt::Key_F, shift);

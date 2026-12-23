@@ -20,16 +20,24 @@ void KeyedModel::sync(const QList<QVariantMap> &entries) {
             endRemoveRows();
         }
     }
-    for (const QVariantMap &entry : entries) {
+    // Everything before the place is settled, so a row is only ever moved up.
+    for (int place = 0; place < entries.size(); ++place) {
+        const QVariantMap &entry = entries[place];
         const int row = find(m_entries, entry["id"]);
         if (row < 0) {
-            const int end = int(m_entries.size());
-            beginInsertRows({}, end, end);
-            m_entries << entry;
+            beginInsertRows({}, place, place);
+            m_entries.insert(place, entry);
             endInsertRows();
-        } else if (m_entries[row] != entry) {
-            m_entries[row] = entry;
-            emit dataChanged(index(row), index(row));
+            continue;
+        }
+        if (row != place) {
+            beginMoveRows({}, row, row, {}, place);
+            m_entries.move(row, place);
+            endMoveRows();
+        }
+        if (m_entries[place] != entry) {
+            m_entries[place] = entry;
+            emit dataChanged(index(place), index(place));
         }
     }
 }

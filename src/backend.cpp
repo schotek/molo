@@ -57,16 +57,20 @@ void Backend::setFilter(const QString &filter) {
     emit hostsChanged();
 }
 
-QVariantList Backend::hosts() const {
+bool Backend::matches(const QString &text) const {
+    const QString plain = folded(text);
     const QStringList words = folded(m_filter).split(' ', Qt::SkipEmptyParts);
+    return std::all_of(words.begin(), words.end(), [&](const QString &word) { return plain.contains(word); });
+}
+
+QVariantList Backend::hosts() const {
     QVariantList shown;
     for (const Host &host : m_store.hosts) {
         // Names aren't unique, so each host also says where it leads.
         QString detail = host.username.isEmpty() ? host.address : host.username + '@' + host.address;
         if (host.port != 22)
             detail += ':' + QString::number(host.port);
-        const QString text = folded(host.name() + ' ' + detail);
-        if (std::all_of(words.begin(), words.end(), [&](const QString &word) { return text.contains(word); }))
+        if (matches(host.name() + ' ' + detail))
             shown << QVariantMap{{"id", host.id}, {"name", host.name()}, {"detail", detail}};
     }
     return shown;

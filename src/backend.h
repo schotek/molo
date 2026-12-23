@@ -38,6 +38,9 @@ public:
     ~Backend() override;
 
     QVariantList hosts() const;
+    const Store &store() const { return m_store; }
+    // Whether the text has every word of the filter.
+    bool matches(const QString &text) const;
     int hostCount() const { return int(m_store.hosts.size()); }
     QString filter() const { return m_filter; }
     void setFilter(const QString &filter);

@@ -1,0 +1,18 @@
+{
+  "tooltip": "Molo: SSH hosty a tunely",
+  "tooltip.running": {
+    "one": "Molo: běží %1 tunel",
+    "few": "Molo: běží %1 tunely",
+    "many": "Molo: běží %1 tunelu",
+    "other": "Molo: běží %1 tunelů"
+  },
+  "search": "Hledat hosty a tunely",
+  "tunnels": "Tunely",
+  "hosts": "Hosty",
+  "open": "Otevřít Molo",
+  "none": "Nic neodpovídá",
+  "empty": "Zatím žádné hosty. Přidej je v Molu.",
+  "connecting": "Připojuji…",
+  "failed": "Spojení selhalo",
+  "unverified": "směr neověřen, spusť v Molu"
+}

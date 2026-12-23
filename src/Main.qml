@@ -20,12 +20,16 @@ ApplicationWindow {
     Material.foreground: theme.foreground
 
     readonly property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
-    readonly property color muted: theme.colors.muted || theme.foreground
+    // Themes pick their muted color for borders and comments; as small text it
+    // can be too faint to read.
+    readonly property color muted: Qt.alpha(theme.foreground, 0.62)
 
     // What a question about hanging up or deleting was asked for.
     property var pending: null
     property bool leaving: false
-    readonly property var selected: list.currentItem ? list.currentItem.modelData : null
+    // What the side lists.
+    property bool listsTunnels: false
+    readonly property var selected: !listsTunnels && list.currentItem ? list.currentItem.modelData : null
 
     // A terminal keeps the name it was opened under if its host is deleted.
     function hostName(id, otherwise) { return backend.names[id] || otherwise }
@@ -51,6 +55,20 @@ ApplicationWindow {
         // Already in front, so nothing changed to move the keyboard there.
         if (workspace.focusedPane === before)
             focusPane()
+    }
+    function find(inTunnels) {
+        listsTunnels = inTunnels
+        search.forceActiveFocus()
+        search.selectAll()
+    }
+    function toggleTunnel(tunnel) {
+        if (tunnel.state === "running" || tunnel.state === "starting")
+            tunnels.stop(tunnel.id)
+        else if (tunnel.unverified)
+            ask(qsTr("Nobody has confirmed which way this tunnel goes. It would open %1 on the server and lead it to %2 on this computer. Start it?")
+                .arg(tunnel.from).arg(tunnel.to), qsTr("Start"), () => tunnels.start(tunnel.id, true))
+        else
+            tunnels.start(tunnel.id, false)
     }
     // Another terminal of the host that has the keyboard.
     function another(how) {
@@ -106,12 +124,22 @@ ApplicationWindow {
         }
         function onFailed(message) { if (!hostDialog.opened) notice.show(message) }
     }
+    Connections {
+        target: remote
+        function onRequested(host) {
+            win.requestActivate()
+            // Whatever a dialog is asking comes first.
+            if (win.free && backend.names[host])
+                win.show({ id: host, name: backend.names[host] })
+        }
+    }
 
     // The terminal needs the bare keys and Ctrl with a letter, so everything
     // here is on Ctrl+Shift, but for walking the tabs.
     readonly property bool free: !hostDialog.opened && !confirm.opened && !help.opened
     readonly property bool open: free && workspace.focusedPane !== 0
-    Shortcut { sequence: "Ctrl+Shift+F"; enabled: win.free; onActivated: { search.forceActiveFocus(); search.selectAll() } }
+    Shortcut { sequence: "Ctrl+Shift+F"; enabled: win.free; onActivated: win.find(false) }
+    Shortcut { sequence: "Ctrl+Shift+P"; enabled: win.free; onActivated: win.find(true) }
     Shortcut { sequence: "Ctrl+Shift+N"; enabled: win.free; onActivated: hostDialog.edit("") }
     Shortcut { sequence: "Ctrl+Shift+E"; enabled: win.free && win.selected !== null; onActivated: hostDialog.edit(win.selected.id) }
     Shortcut { sequence: "Ctrl+Shift+T"; enabled: win.open; onActivated: win.another((id, name) => workspace.openTab(id, name)) }
@@ -147,6 +175,47 @@ ApplicationWindow {
 
                 RowLayout {
                     Layout.fillWidth: true
+                    Layout.leftMargin: 12
+                    Layout.rightMargin: 12
+                    Layout.preferredHeight: 40
+                    spacing: 4
+
+                    Repeater {
+                        model: [
+                            { tunnels: false, text: qsTr("Hosts") },
+                            { tunnels: true, text: tunnels.runningCount > 0 ? qsTr("Tunnels (%1 on)").arg(tunnels.runningCount) : qsTr("Tunnels") }
+                        ]
+                        delegate: Rectangle {
+                            id: side
+                            required property var modelData
+                            readonly property bool current: win.listsTunnels === modelData.tunnels
+
+                            objectName: modelData.tunnels ? "tunnelsSide" : "hostsSide"
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 40
+                            // Equal halves, whatever they say.
+                            Layout.preferredWidth: 1
+                            color: "transparent"
+
+                            Label {
+                                anchors.centerIn: parent
+                                text: side.modelData.text
+                                color: side.current ? theme.foreground : win.muted
+                            }
+                            Rectangle {
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.bottom: parent.bottom
+                                height: 2
+                                color: side.current ? theme.accent : "transparent"
+                            }
+                            TapHandler { onTapped: win.find(side.modelData.tunnels) }
+                        }
+                    }
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
                     Layout.margins: 12
                     spacing: 8
 
@@ -156,14 +225,19 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         Layout.preferredHeight: 44
                         focus: true
-                        placeholderText: qsTr("Search hosts")
-                        onTextChanged: { backend.filter = text; list.currentIndex = 0 }
-                        Keys.onDownPressed: list.incrementCurrentIndex()
-                        Keys.onUpPressed: list.decrementCurrentIndex()
+                        placeholderText: win.listsTunnels ? qsTr("Search tunnels") : qsTr("Search hosts")
+                        onTextChanged: { backend.filter = text; list.currentIndex = 0; tunnelList.current = 0 }
+                        Keys.onDownPressed: win.listsTunnels ? tunnelList.step(1) : list.incrementCurrentIndex()
+                        Keys.onUpPressed: win.listsTunnels ? tunnelList.step(-1) : list.decrementCurrentIndex()
                         Keys.onEscapePressed: if (text !== "") text = ""; else win.focusPane()
                         Keys.onReturnPressed: event => connect(event)
                         Keys.onEnterPressed: event => connect(event)
                         function connect(event) {
+                            if (win.listsTunnels) {
+                                if (tunnelList.current < tunnelList.count)
+                                    win.toggleTunnel(tunnels.list[tunnelList.current])
+                                return
+                            }
                             if (!win.selected)
                                 return
                             if (event.modifiers & Qt.ShiftModifier)
@@ -174,6 +248,7 @@ ApplicationWindow {
                     }
                     ToolButton {
                         objectName: "addHost"
+                        visible: !win.listsTunnels
                         Layout.preferredWidth: 40
                         Layout.preferredHeight: 40
                         text: "+"
@@ -190,6 +265,7 @@ ApplicationWindow {
                 ListView {
                     id: list
                     objectName: "list"
+                    visible: !win.listsTunnels
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     Layout.leftMargin: 12
@@ -288,6 +364,130 @@ ApplicationWindow {
                         text: backend.error !== "" ? qsTr("The hosts can't be read: %1").arg(backend.error)
                             : backend.hostCount === 0 ? qsTr("No hosts yet. Add one with +")
                             : qsTr("No host matches")
+                    }
+                }
+
+                ListView {
+                    id: tunnelList
+                    objectName: "tunnelList"
+                    // Its own, because the view's starts over whenever a
+                    // tunnel changes state and the list is made anew.
+                    property int current: 0
+                    function step(by) {
+                        current = Math.max(0, Math.min(count - 1, current + by))
+                        positionViewAtIndex(current, ListView.Contain)
+                    }
+
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    Layout.leftMargin: 12
+                    Layout.rightMargin: 12
+                    Layout.bottomMargin: 12
+                    visible: win.listsTunnels
+                    clip: true
+                    spacing: 2
+                    model: tunnels.rows
+                    ScrollBar.vertical: ScrollBar {}
+
+                    delegate: Rectangle {
+                        id: tunnelRow
+                        required property int index
+                        required property var entry
+                        readonly property bool on: entry.state === "running" || entry.state === "starting"
+
+                        objectName: "tunnel-" + entry.id
+                        width: ListView.view.width
+                        height: tunnelText.implicitHeight + 16
+                        radius: Math.min(4, theme.radius)
+                        color: index === tunnelList.current ? Qt.alpha(theme.accent, 0.22)
+                             : tunnelHover.hovered ? Qt.alpha(theme.accent, 0.1) : "transparent"
+
+                        HoverHandler { id: tunnelHover }
+                        TapHandler {
+                            onTapped: {
+                                tunnelList.current = tunnelRow.index
+                                win.toggleTunnel(tunnelRow.entry)
+                            }
+                        }
+
+                        ColumnLayout {
+                            id: tunnelText
+                            anchors.left: parent.left
+                            anchors.right: lamp.left
+                            anchors.leftMargin: 12
+                            anchors.rightMargin: 8
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: 1
+
+                            Label {
+                                Layout.fillWidth: true
+                                text: tunnelRow.entry.name
+                                textFormat: Text.PlainText
+                                elide: Text.ElideRight
+                            }
+                            Label {
+                                Layout.fillWidth: true
+                                text: tunnelRow.entry.from + " → " + tunnelRow.entry.to
+                                textFormat: Text.PlainText
+                                font.pixelSize: 12
+                                color: win.muted
+                                elide: Text.ElideRight
+                            }
+                            Label {
+                                Layout.fillWidth: true
+                                text: tunnelRow.entry.state === "starting" ? qsTr("Connecting…")
+                                    : tunnelRow.entry.unverified ? qsTr("Direction not confirmed, via %1").arg(tunnelRow.entry.via)
+                                    : qsTr("via %1").arg(tunnelRow.entry.via)
+                                textFormat: Text.PlainText
+                                font.pixelSize: 12
+                                color: win.muted
+                                elide: Text.ElideRight
+                            }
+                            Label {
+                                Layout.fillWidth: true
+                                visible: tunnelRow.entry.state === "failed"
+                                text: tunnelRow.entry.error || qsTr("The connection failed")
+                                textFormat: Text.PlainText
+                                font.pixelSize: 12
+                                color: theme.colors.red || theme.accent
+                                wrapMode: Text.Wrap
+                                maximumLineCount: 4
+                                elide: Text.ElideRight
+                            }
+                        }
+
+                        // On, off, and in between.
+                        Rectangle {
+                            id: lamp
+                            objectName: "lamp"
+                            anchors.right: parent.right
+                            anchors.rightMargin: 12
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 34
+                            height: 18
+                            radius: theme.radius > 0 ? 9 : 0
+                            color: tunnelRow.on ? theme.accent : "transparent"
+                            border.color: tunnelRow.on ? theme.accent : win.muted
+                            opacity: tunnelRow.entry.state === "starting" ? 0.5 : 1
+                            Rectangle {
+                                x: tunnelRow.on ? parent.width - width - 3 : 3
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: 12
+                                height: 12
+                                radius: theme.radius > 0 ? 6 : 0
+                                color: tunnelRow.on ? theme.accentForeground : win.muted
+                            }
+                        }
+                    }
+
+                    Label {
+                        anchors.centerIn: parent
+                        width: parent.width - 16
+                        horizontalAlignment: Text.AlignHCenter
+                        wrapMode: Text.Wrap
+                        color: win.muted
+                        visible: tunnelList.count === 0
+                        text: tunnels.count === 0 ? qsTr("No tunnels") : qsTr("No tunnel matches")
                     }
                 }
             }
@@ -460,7 +660,7 @@ ApplicationWindow {
         onRemoveRequested: host => win.ask(
             host.tunnels > 0 ? qsTr("Delete %1 and its %Ln tunnels? This can't be undone.", "", host.tunnels).arg(host.name)
                              : qsTr("Delete %1? This can't be undone.").arg(host.name),
-            qsTr("Delete"), () => { hostDialog.close(); backend.removeHost(host.id) })
+            qsTr("Delete"), () => { hostDialog.close(); tunnels.stopHost(host.id); backend.removeHost(host.id) })
     }
 
     // Dismissing it keeps everything as it is.
@@ -544,7 +744,8 @@ ApplicationWindow {
             Repeater {
                 model: [
                     { keys: "Ctrl+Shift+F", action: qsTr("Search hosts") },
-                    { keys: "Enter", action: qsTr("Connect to the selected host") },
+                    { keys: "Ctrl+Shift+P", action: qsTr("Search tunnels") },
+                    { keys: "Enter", action: qsTr("Connect to the host, or switch the tunnel") },
                     { keys: "Shift+Enter", action: qsTr("Connect beside the current terminal") },
                     { keys: "Ctrl+Shift+N", action: qsTr("New host") },
                     { keys: "Ctrl+Shift+E", action: qsTr("Edit the selected host") },

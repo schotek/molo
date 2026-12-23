@@ -12,9 +12,12 @@
 
 #include "backend.h"
 #include "cli.h"
+#include "remote.h"
 #include "terminalcolors.h"
 #include "theme.h"
 #include "translator.h"
+#include "tunnels.h"
+#include "tunnelunits.h"
 #include "workspace.h"
 
 int main(int argc, char *argv[]) {
@@ -24,6 +27,10 @@ int main(int argc, char *argv[]) {
     QGuiApplication app(argc, argv);
     app.setApplicationName("molo");
     app.setApplicationVersion("0.1.0");
+
+    const QString wanted = argc > 2 ? QString::fromLocal8Bit(argv[2]) : QString();
+    if (argc > 1 && Remote::forward(wanted))
+        return 0;
 
     // Matches the window to molo.desktop, so the compositor (Wayland app_id)
     // and the launcher pick up the installed icon. The compiled-in copy covers
@@ -41,6 +48,9 @@ int main(int argc, char *argv[]) {
     Theme theme;
     Backend backend;
     Workspace workspace;
+    SystemdUnits units(QCoreApplication::applicationFilePath());
+    Tunnels tunnels(&backend, &units);
+    Remote remote;
     Workspace::registerType();
     // Outlives the engine, whose bindings read it to the end.
     TerminalColors terminalColors(&theme);
@@ -51,11 +61,18 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("theme", &theme);
     engine.rootContext()->setContextProperty("backend", &backend);
     engine.rootContext()->setContextProperty("workspace", &workspace);
+    engine.rootContext()->setContextProperty("tunnels", &tunnels);
+    engine.rootContext()->setContextProperty("remote", &remote);
     terminalColors.attach(&engine);
     engine.rootContext()->setContextProperty("terminalColors", &terminalColors);
     engine.load(QUrl("qrc:/Main.qml"));
     if (engine.rootObjects().isEmpty())
         return 1;
+    // A picture of the window isn't the window to open hosts in.
+    if (!qEnvironmentVariableIsSet("OMARCHY_LOOK_SCREENSHOT"))
+        remote.listen();
+    if (!wanted.isEmpty())
+        emit remote.requested(wanted);
 
     // `omarchy agent look app` runs the app offscreen with these set, to see
     // the window without a display: size it to OMARCHY_LOOK_SIZE when given,

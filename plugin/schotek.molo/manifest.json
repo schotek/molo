@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "schotek.molo",
+  "name": "Molo",
+  "version": "1.0.0",
+  "author": "schotek",
+  "description": "SSH hosts and tunnels of Molo",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Molo",
+    "description": "SSH hosts and tunnels",
+    "category": "Tools",
+    "allowMultiple": false,
+    "defaultSection": "center"
+  }
+}

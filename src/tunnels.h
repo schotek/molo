@@ -1,0 +1,61 @@
+#pragma once
+
+#include <QHash>
+#include <QObject>
+#include <QSet>
+#include <QVariantList>
+
+#include "keyedmodel.h"
+#include "store.h"
+
+class Backend;
+class TunnelUnits;
+
+// The tunnels, whether each one runs, and why one can't.
+class Tunnels : public QObject {
+    Q_OBJECT
+    // Those that match the backend's filter: id, name, host, from, to, via,
+    // state ("stopped", "starting", "running" or "failed"), error, unverified.
+    Q_PROPERTY(QVariantList list READ list NOTIFY changed)
+    // The same as a model, whose rows stay while a tunnel changes state.
+    Q_PROPERTY(QAbstractItemModel *rows READ rows CONSTANT)
+    Q_PROPERTY(int count READ count NOTIFY changed)
+    Q_PROPERTY(int runningCount READ runningCount NOTIFY changed)
+
+public:
+    Tunnels(Backend *backend, TunnelUnits *units, QObject *parent = nullptr);
+
+    QVariantList list() const;
+    QAbstractItemModel *rows() { return &m_rows; }
+    // All of them, whatever the filter.
+    QVariantList all() const;
+    int count() const;
+    int runningCount() const;
+
+    // An unverified tunnel starts only when confirmed: it may well open a
+    // port on the wrong side. Answers with failed when it can't start.
+    Q_INVOKABLE void start(const QString &id, bool confirmed);
+    Q_INVOKABLE void stop(const QString &id);
+    // Before a host is deleted, whose tunnels would otherwise run on unseen.
+    Q_INVOKABLE void stopHost(const QString &host);
+
+signals:
+    void changed();
+    void failed(const QString &id, const QString &message);
+
+private:
+    QVariantMap describe(const Tunnel &tunnel) const;
+    QString state(const QString &id) const;
+    const Tunnel *find(const QString &id) const;
+    void fail(const QString &id, const QString &message);
+
+    void update();
+
+    Backend *m_backend;
+    TunnelUnits *m_units;
+    // Asked for, but not known to systemd yet.
+    QSet<QString> m_pending;
+    // Why one wasn't even tried.
+    QHash<QString, QString> m_errors;
+    KeyedModel m_rows;
+};

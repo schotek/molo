@@ -2,12 +2,19 @@
 
 #include <QCoreApplication>
 #include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <cstdio>
 
+#include "backend.h"
 #include "importer.h"
 #include "secrets.h"
 #include "ssh.h"
 #include "store.h"
+#include "translator.h"
+#include "tunnels.h"
+#include "tunnelunits.h"
 
 namespace {
 
@@ -57,12 +64,66 @@ int importTermius(const QString &from) {
     return 0;
 }
 
+// For the bar widget: a line of JSON now, and another whenever something
+// changes. It ends when nobody reads it any more.
+int watch(QCoreApplication &app) {
+    Backend backend;
+    SystemdUnits units(QCoreApplication::applicationFilePath());
+    Tunnels tunnels(&backend, &units);
+    QByteArray last;
+    const auto print = [&] {
+        if (!units.known)
+            return;
+        QJsonArray hosts;
+        for (const QVariant &host : backend.hosts())
+            hosts << QJsonObject::fromVariantMap(host.toMap());
+        const QByteArray line = QJsonDocument(QJsonObject{{"hosts", hosts}, {"tunnels", QJsonArray::fromVariantList(tunnels.all())}})
+                                    .toJson(QJsonDocument::Compact);
+        if (line == last)
+            return;
+        last = line;
+        puts(line.constData());
+        fflush(stdout);
+    };
+    QObject::connect(&tunnels, &Tunnels::changed, &app, print);
+    return app.exec();
+}
+
+int switchTunnel(QCoreApplication &app, const QString &id, bool on) {
+    Translator translator;
+    app.installTranslator(&translator);
+    Backend backend;
+    SystemdUnits units(QCoreApplication::applicationFilePath());
+    Tunnels tunnels(&backend, &units);
+    int result = 0;
+    QObject::connect(&tunnels, &Tunnels::failed, &app, [&](const QString &, const QString &message) {
+        result = fail(message);
+        app.quit();
+    }, Qt::QueuedConnection);
+    QObject::connect(&units, &TunnelUnits::started, &app, &QCoreApplication::quit);
+    QObject::connect(&units, &TunnelUnits::stopped, &app, &QCoreApplication::quit);
+    // Which ports are taken is only known once systemd has answered.
+    QObject::connect(&units, &TunnelUnits::changed, &app, [&, asked = false]() mutable {
+        if (asked)
+            return;
+        asked = true;
+        if (on && (units.states.value(id) == "running" || units.states.value(id) == "starting"))
+            app.quit();
+        else if (on)
+            tunnels.start(id, false);
+        else
+            tunnels.stop(id);
+    }, Qt::QueuedConnection);
+    app.exec();
+    return result;
+}
+
 } // namespace
 
 int runCommand(int argc, char *argv[]) {
     const QByteArray command = argc > 1 ? argv[1] : "";
     const bool askpass = Ssh::isAskpass() && command != "connect";
-    if (argc < 2 && !askpass)
+    if ((argc < 2 || (command == "open" && argc <= 3)) && !askpass)
         return -1;
 
     QCoreApplication app(argc, argv);
@@ -70,6 +131,16 @@ int runCommand(int argc, char *argv[]) {
         return Ssh::askpass(QString::fromLocal8Bit(command));
     if (command == "connect" && argc == 3)
         return Ssh::connect(QString::fromLocal8Bit(argv[2]), QCoreApplication::applicationFilePath());
+    if (command == "tunnel" && argc == 4) {
+        const QByteArray what = argv[2];
+        const QString id = QString::fromLocal8Bit(argv[3]);
+        if (what == "run")
+            return Ssh::runTunnel(id, QCoreApplication::applicationFilePath());
+        if ((what == "start" || what == "stop") && SystemdUnits::validId(id))
+            return switchTunnel(app, id, what == "start");
+    }
+    if (command == "watch" && argc == 2)
+        return watch(app);
     if (command == "import" && argc == 3)
         return importTermius(QString::fromLocal8Bit(argv[2]));
     if (command == "--version") {
@@ -79,7 +150,10 @@ int runCommand(int argc, char *argv[]) {
     const bool help = command == "--help";
     fputs("Usage:\n"
           "  molo                  open the window\n"
+          "  molo open [<id>]      the same, with a host, in the window that is already open\n"
           "  molo connect <id>     connect to a host in this terminal\n"
+          "  molo tunnel start|stop <id>\n"
+          "  molo watch            hosts and tunnels as JSON, a line for every change\n"
           "  molo import <folder>  import a decrypted Termius export\n",
           help ? stdout : stderr);
     return help ? 0 : 1;

@@ -20,12 +20,28 @@ the dialog is told to change it for the others too.
 Terminals of one host share a connection, so only the first one logs in. It
 stays open for a minute after the last one closes.
 
+## Tunnels
+
+The Tunnels side of the list switches them on and off. Each one runs as a
+systemd user service (`molo-tunnel-<id>`), so it stays up after the window
+closes, until it is switched off, the connection drops, or you log out. A
+dropped tunnel shows why and isn't started again by itself. One whose direction
+was guessed by the import asks before it starts.
+
+## Bar widget
+
+`plugin/schotek.molo` is an Omarchy bar widget: how many tunnels are on, and a
+panel that searches hosts and tunnels, connects and switches.
+
+    ln -s "$PWD/plugin/schotek.molo" ~/.config/omarchy/plugins/
+    omarchy bar put schotek.molo --section centerEnd --index 0
+
 ## Shortcuts
 
 | Keys | Action |
 |---|---|
-| Ctrl+Shift+F | Search hosts |
-| Enter | Connect to the selected host, or go to its terminal |
+| Ctrl+Shift+F / Ctrl+Shift+P | Search hosts / tunnels |
+| Enter | Connect to the selected host, or go to its terminal; switch the selected tunnel |
 | Shift+Enter | Connect beside the current terminal |
 | Ctrl+Shift+N / Ctrl+Shift+E | New host / edit the selected one |
 | Ctrl+Shift+T | Same host in a new tab |

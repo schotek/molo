@@ -15,6 +15,14 @@ namespace Ssh {
 // last one closes; which terminal opened it doesn't matter.
 QStringList arguments(const Host &host, const QString &dataDirectory, const QString &controlDirectory);
 
+// The same for a tunnel, which logs in on its own.
+QStringList tunnelArguments(const Tunnel &tunnel, const Host &host, const QString &dataDirectory);
+
+// For sockets, logs and markers. Only this user can enter it: whoever reaches
+// a shared connection's socket is logged in.
+QString runtimeDirectory();
+bool makeRuntimeDirectory();
+
 // Whether ssh is asking for the account's password, rather than for a one-time
 // code, a key's passphrase, or whether to trust a new server.
 bool asksForPassword(const QString &prompt);
@@ -24,6 +32,8 @@ bool echoes(const QString &prompt);
 // `molo connect <id>`: becomes ssh, with Molo itself as its askpass. Returns
 // only when that fails.
 int connect(const QString &hostId, const QString &program);
+// `molo tunnel run <id>`: the same, for a tunnel.
+int runTunnel(const QString &tunnelId, const QString &program);
 
 // ssh runs Molo with the question as its argument and reads the answer from
 // stdout. The keyring answers the first password question; anything else, or a

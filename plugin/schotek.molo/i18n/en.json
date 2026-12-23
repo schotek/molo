@@ -1,0 +1,16 @@
+{
+  "tooltip": "Molo: SSH hosts and tunnels",
+  "tooltip.running": {
+    "one": "Molo: %1 tunnel on",
+    "other": "Molo: %1 tunnels on"
+  },
+  "search": "Search hosts and tunnels",
+  "tunnels": "Tunnels",
+  "hosts": "Hosts",
+  "open": "Open Molo",
+  "none": "Nothing matches",
+  "empty": "No hosts yet. Add one in Molo.",
+  "connecting": "Connecting…",
+  "failed": "The connection failed",
+  "unverified": "direction not confirmed, start it in Molo"
+}
