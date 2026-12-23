@@ -2106,8 +2106,15 @@ private slots:
             QTRY_VERIFY(gone(keyDialog));
             QCOMPARE(contents(knownHosts), QByteArray("10.0.0.1 ssh-ed25519 T0xE\n"));
             QTRY_VERIFY(item(frame(), "checkKey")->hasActiveFocus());
+            // What is said meanwhile, however long, doesn't cover the button.
+            auto *said = item(window->contentItem(), "noticeText");
+            said->setProperty("text", QString("A long story. ").repeated(30));
+            auto *notice = item(window->contentItem(), "notice"), *ended = item(frame(), "ended");
+            QTRY_VERIFY(notice->isVisible() && notice->width() > ended->width() - 40);
+            QTRY_VERIFY(notice->mapToScene({0, notice->height()}).y() <= ended->mapToScene({0, 0}).y());
             click(item(frame(), "checkKey"));
             QTRY_VERIFY(keyDialog->property("opened").toBool());
+            said->setProperty("text", "");
             QTest::qWait(300);
             QVERIFY(QFile::remove(changed));
             const auto connections = logged().count("connect 1\n");

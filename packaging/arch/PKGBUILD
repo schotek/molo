@@ -12,6 +12,8 @@ license=('MIT')
 depends=('glibc' 'hicolor-icon-theme' 'libgcc' 'libsecret' 'libstdc++' 'openssh' 'openssl' 'qmltermwidget'
          'qt6-base' 'qt6-declarative' 'qt6-svg' 'qt6-wayland' 'systemd' 'xdg-utils')
 makedepends=('cmake' 'git')
+# The tests look at the window, which needs letters to draw.
+checkdepends=('ttf-liberation')
 optdepends=('gnome-keyring: keeps the passwords, unless another keyring does'
             'omarchy: the bar widget')
 options=('!debug')

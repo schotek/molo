@@ -1088,7 +1088,8 @@ ApplicationWindow {
                         objectName: "notice"
                         anchors.horizontalCenter: parent.horizontalCenter
                         anchors.bottom: parent.bottom
-                        anchors.bottomMargin: 16
+                        // Above the buttons under a terminal that ended.
+                        anchors.bottomMargin: 72
                         width: Math.min(noticeText.implicitWidth + 32, parent.width - 32)
                         height: noticeText.height + 24
                         visible: noticeText.text !== ""
