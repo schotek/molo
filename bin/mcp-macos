@@ -1,0 +1,15 @@
+#!/bin/bash
+# Run a finite batch of JSON-RPC lines through the GUI login session.
+set -euo pipefail
+umask 077
+app="${MOLO_APP:-$(cd "$(dirname "$0")/.." && pwd)/build/Molo.app}"
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/molo-mcp.XXXXXXXX")"
+trap 'rm -f "$tmp/input" "$tmp/output"; rmdir "$tmp"' EXIT
+cat > "$tmp/input"
+: > "$tmp/output"
+options=(-ngW --stdin "$tmp/input" --stdout "$tmp/output")
+if [[ -n "${MOLO_DATA_DIR:-}" ]]; then
+    options+=(--env "MOLO_DATA_DIR=$MOLO_DATA_DIR")
+fi
+/usr/bin/open "${options[@]}" "$app" --args mcp
+cat "$tmp/output"

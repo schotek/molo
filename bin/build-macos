@@ -1,0 +1,46 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+swift build --package-path macos -c release
+products="$(swift build --package-path macos -c release --show-bin-path)"
+version="$(awk '/^project\(molo VERSION/ {print $3}' CMakeLists.txt)"
+contents=build/Molo.app/Contents
+icons=build/Molo.iconset
+mkdir -p "$contents/MacOS" "$contents/Resources" "$icons"
+install -m 755 "$products/Molo" "$contents/MacOS/Molo.new"
+mv -f "$contents/MacOS/Molo.new" "$contents/MacOS/Molo"
+mkdir -p "$contents/Resources/cs.lproj"
+cp macos/cs.lproj/Localizable.strings "$contents/Resources/cs.lproj/"
+cp LICENSE "$contents/Resources/"
+install -m 644 "$(brew --prefix libsodium)/LICENSE" "$contents/Resources/libsodium-LICENSE"
+install -m 644 macos/.build/checkouts/SwiftTerm/LICENSE "$contents/Resources/SwiftTerm-LICENSE"
+swift macos/Icon.swift share/molo.svg "$icons"
+iconutil -c icns "$icons" -o "$contents/Resources/Molo.icns"
+cat > "$contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+    <key>CFBundleDevelopmentRegion</key><string>en</string>
+    <key>CFBundleName</key><string>Molo</string>
+    <key>CFBundleExecutable</key><string>Molo</string>
+    <key>CFBundleIdentifier</key><string>com.schotek.molo</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleIconFile</key><string>Molo.icns</string>
+    <key>CFBundleVersion</key><string>$version</string>
+    <key>CFBundleShortVersionString</key><string>$version</string>
+    <key>LSMinimumSystemVersion</key><string>27.0</string>
+    <key>NSLocalNetworkUsageDescription</key><string>Molo connects to SSH servers you select and can check the availability of saved hosts when enabled.</string>
+    <key>NSHighResolutionCapable</key><true/>
+</dict></plist>
+PLIST
+sign="${SIGN:-}"
+if [[ -z "$sign" ]]; then
+    identities="$(security find-identity -v -p codesigning | awk '/"Apple Development:/ {print $2}')"
+    if [[ -n "$identities" && "$identities" != *$'\n'* ]]; then sign="$identities"; else sign="-"; fi
+fi
+set -- --force --sign "$sign"
+if [[ "$sign" == "Developer ID Application:"* ]]; then
+    set -- "$@" --options runtime --timestamp
+fi
+codesign "$@" build/Molo.app
+codesign --verify --strict build/Molo.app
+echo "Built $PWD/build/Molo.app"

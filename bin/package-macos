@@ -1,0 +1,31 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+if [[ -n "${NOTARY_PROFILE:-}" && "${SIGN:-}" != "Developer ID Application:"* ]]; then
+    echo "Notarization requires SIGN set to a Developer ID Application identity." >&2
+    exit 1
+fi
+if [[ "${1:-}" == "--signed" ]]; then
+    codesign --verify --strict build/Molo.app
+else
+    bin/build-macos
+fi
+version="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' build/Molo.app/Contents/Info.plist)"
+dmg="build/Molo-$version-$(uname -m).dmg"
+stage="$(mktemp -d "$PWD/build/dmg.XXXXXXXX")"
+trap 'rm -rf "$stage"' EXIT
+mkdir "$stage/image"
+ditto build/Molo.app "$stage/image/Molo.app"
+ln -s /Applications "$stage/image/Applications"
+hdiutil create -quiet -volname Molo -srcfolder "$stage/image" -format UDZO "$stage/Molo.dmg"
+if [[ "${SIGN:-}" == "Developer ID Application:"* ]]; then
+    codesign --sign "$SIGN" --timestamp "$stage/Molo.dmg"
+fi
+if [[ -n "${NOTARY_PROFILE:-}" ]]; then
+    xcrun notarytool submit "$stage/Molo.dmg" --keychain-profile "$NOTARY_PROFILE" --wait
+    xcrun stapler staple "$stage/Molo.dmg"
+    xcrun stapler validate "$stage/Molo.dmg"
+fi
+hdiutil verify -quiet "$stage/Molo.dmg"
+mv "$stage/Molo.dmg" "$dmg"
+echo "Built $PWD/$dmg"
