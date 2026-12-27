@@ -16,7 +16,8 @@ class Workspace : public QObject {
     Q_OBJECT
     // Every terminal of every tab: id, host, name, x, y, width, height, and
     // whether it is shown (its tab is in front), focused, alone in its tab, and
-    // whether it has the host's files instead of a terminal.
+    // whether it has the host's files instead of a terminal, or the traffic of
+    // the tunnel whose id it has.
     Q_PROPERTY(QAbstractItemModel *panes READ panes CONSTANT)
     // The dividers of the tab in front.
     Q_PROPERTY(QAbstractItemModel *dividers READ dividers CONSTANT)
@@ -55,6 +56,10 @@ public:
     Q_INVOKABLE void show(const QString &host, const QString &name);
     // Brings the host's files to the front, or opens them in a tab.
     Q_INVOKABLE void showFiles(const QString &host, const QString &name);
+    // Brings the traffic of a tunnel to the front, or opens it in a tab.
+    Q_INVOKABLE void showTunnel(const QString &tunnel, const QString &name);
+    // For one that is switched off or deleted.
+    Q_INVOKABLE void closeTunnel(const QString &tunnel);
     // Splits the focused terminal and puts the host in the new half.
     Q_INVOKABLE void split(const QString &host, const QString &name, bool sideBySide);
     Q_INVOKABLE void closePane(int pane);
@@ -79,6 +84,8 @@ private:
         QString name;
         bool live = true;
         bool files = false;
+        // Such a pane has no host, so nothing takes it for one of the host's.
+        QString tunnel = {};
     };
     // Either a terminal (pane is set) or a split of two nodes.
     struct Node {
@@ -99,8 +106,8 @@ private:
         QRectF area;
     };
 
-    void open(const QString &host, const QString &name, bool files);
-    void bring(const QString &host, const QString &name, bool files);
+    void open(const QString &host, const QString &name, bool files, const QString &tunnel = {});
+    void bring(const QString &host, const QString &name, bool files, const QString &tunnel = {});
     std::unique_ptr<Node> leaf(const QString &host, const QString &name);
     static std::unique_ptr<Node> *find(std::unique_ptr<Node> &node, int pane);
     static bool detach(std::unique_ptr<Node> &node, int pane, int *neighbour);

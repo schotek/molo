@@ -125,7 +125,12 @@ The edge of the list drags to make it wider or narrower; a double click puts it 
 A thin line under the terminal says how busy the server is, every second: its processor,
 memory, swap and disks. Point at one for more. The numbers come over the connection that is
 open already, from a small command that runs there as long as the host is in front. A server
-that isn't Linux, or runs no commands, has no such line.
+that isn't Linux, or runs no commands, has none of them.
+
+At the end of the line is how fast the connection receives (↓) and sends (↑). That is all of
+the host's shared connection: its terminals and files together, with what SSH itself adds. It
+is counted on this computer. When the way there leads through another server (`ProxyJump` or
+`ProxyCommand`), it can't be told and shows a dash.
 
 ## Files
 
@@ -165,7 +170,7 @@ left out.
 
 ## Tunnels
 
-![Tunnels with their switches](docs/tunnels.png)
+![Tunnels with their switches, and the traffic of one of them](docs/tunnels.png)
 
 The Tunnels side of the list switches them on and off; `+` and `⋯` add, change
 and delete them. Each one runs as a
@@ -178,6 +183,12 @@ logins get people locked out.
 Once a tunnel is on, what it leads to opens in the default browser, over https
 if the port speaks it. Turn that off in the tunnel's dialog where there is no web
 page, such as for a database. It doesn't open again when a dropped tunnel is back.
+
+A click on a tunnel switches it on and opens a tab with its traffic: graphs of what it
+received and sent over the last minute, and how much it was since it connected. The graphs
+start when the tab is opened. Closing it leaves the tunnel on, and a click on the tunnel
+opens it again. The switch on its row turns it off, which closes the tab too. When a tunnel
+fails, its tab stays and says why.
 
 A tunnel whose direction was guessed by the import asks
 before it starts, until it is saved in its dialog.

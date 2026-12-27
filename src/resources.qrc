@@ -20,6 +20,8 @@
         <file alias="TerminalMenu.qml">TerminalMenu.qml</file>
         <file alias="StatsBar.qml">StatsBar.qml</file>
         <file alias="Gauge.qml">Gauge.qml</file>
+        <file alias="TrafficGraph.qml">TrafficGraph.qml</file>
+        <file alias="TunnelPane.qml">TunnelPane.qml</file>
         <file alias="molo.svg">../share/molo.svg</file>
         <file alias="i18n/en.json">i18n/en.json</file>
         <file alias="i18n/cs.json">i18n/cs.json</file>

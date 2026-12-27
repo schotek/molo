@@ -3,7 +3,7 @@ import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
 
-// A terminal or a host's files in its place in the window. Under a terminal, a
+// A terminal, a host's files or a tunnel's traffic in its place in the window. Under a terminal, a
 // bar shows once its ssh has ended.
 Item {
     id: frame
@@ -15,8 +15,9 @@ Item {
     signal closeRequested()
     signal menuRequested()
 
+    readonly property bool terminal: !entry.files && entry.tunnel === ""
     readonly property bool live: loader.item !== null && loader.item.running
-    readonly property bool keyChanged: !entry.files && !live && loader.item !== null && loader.item.keyChanged
+    readonly property bool keyChanged: terminal && !live && loader.item !== null && loader.item.keyChanged
     readonly property bool wantsFocus: entry.focused
 
     objectName: "pane-" + entry.id
@@ -34,7 +35,7 @@ Item {
         // Not there yet: it takes the focus once it is.
         if (!loader.item)
             return
-        if (entry.files)
+        if (!terminal)
             loader.item.takeFocus()
         else if (live)
             loader.item.focusTerminal()
@@ -42,14 +43,16 @@ Item {
             focusButton()
     }
     function focusButton() { (keyChanged ? keyButton : reconnectButton).forceActiveFocus() }
-    function copy() { if (!entry.files) loader.item.copy() }
-    function paste() { if (!entry.files) loader.item.paste() }
-    function typePassword() { if (!entry.files && live) loader.item.typePassword() }
+    function copy() { if (terminal) loader.item.copy() }
+    function paste() { if (terminal) loader.item.paste() }
+    function typePassword() { if (terminal && live) loader.item.typePassword() }
     function reconnect() {
         if (entry.files) {
             loader.item.refresh()
             return
         }
+        if (!terminal)
+            return
         loader.active = false
         loader.active = true
         takeFocus()
@@ -75,6 +78,16 @@ Item {
             onTerminalRequested: workspace.show(frame.entry.host, hostName)
         }
     }
+    Component {
+        id: tunnelComponent
+        TunnelPane {
+            tunnelId: frame.entry.tunnel
+            tunnel: frame.shell.tunnelsById[frame.entry.tunnel]
+            tunnelName: tunnel ? tunnel.name : frame.entry.name
+            shell: frame.shell
+            onEntered: workspace.focusPane(frame.entry.id)
+        }
+    }
 
     ColumnLayout {
         anchors.fill: parent
@@ -92,8 +105,8 @@ Item {
             id: loader
             Layout.fillWidth: true
             Layout.fillHeight: true
-            onLoaded: if (frame.entry.files && frame.wantsFocus) frame.takeFocus()
-            sourceComponent: frame.entry.files ? filesComponent : terminalComponent
+            onLoaded: if (!frame.terminal && frame.wantsFocus) frame.takeFocus()
+            sourceComponent: frame.entry.files ? filesComponent : frame.terminal ? terminalComponent : tunnelComponent
         }
 
         // Under the terminal, so what ssh said last stays readable.
@@ -101,7 +114,7 @@ Item {
             objectName: "ended"
             Layout.fillWidth: true
             Layout.preferredHeight: 56
-            visible: !frame.live && !frame.entry.files
+            visible: !frame.live && frame.terminal
             color: Qt.alpha(theme.accent, 0.12)
 
             RowLayout {

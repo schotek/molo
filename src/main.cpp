@@ -24,6 +24,7 @@
 #include "terminalcolors.h"
 #include "theme.h"
 #include "translator.h"
+#include "traffic.h"
 #include "tunnels.h"
 #include "tunnelunits.h"
 #include "workspace.h"
@@ -70,6 +71,7 @@ int main(int argc, char *argv[]) {
     FileBrowser::registerType();
     LocalFolder::registerType();
     ServerStats::registerType();
+    Traffic::registerType();
     // Outlives the engine, whose bindings read it to the end.
     TerminalColors terminalColors(&theme);
 
