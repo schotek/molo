@@ -11,7 +11,7 @@ Menu {
     // The window, which does it.
     required property var shell
     property bool hasPassword: false
-    readonly property bool inTerminal: !shell.inFiles
+    readonly property bool inTerminal: !shell.inFiles && !shell.inTunnel
 
     width: 330
     // Drawn here, because Material's own let the terminal show through.
@@ -70,12 +70,14 @@ Menu {
         objectName: "besideItem"
         text: qsTr("Split side by side")
         keys: "Ctrl+Shift+D"
+        enabled: !terminalMenu.shell.inTunnel
         onTriggered: terminalMenu.shell.splitPane(true)
     }
     Act {
         objectName: "belowItem"
         text: qsTr("Split top and bottom")
         keys: "Ctrl+Shift+S"
+        enabled: !terminalMenu.shell.inTunnel
         onTriggered: terminalMenu.shell.splitPane(false)
     }
     MenuSeparator {}

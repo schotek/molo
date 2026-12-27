@@ -34,6 +34,7 @@
 #include "preferences.h"
 #include "remote.h"
 #include "serverstats.h"
+#include "traffic.h"
 #include "translator.h"
 #include "tunnels.h"
 #include "tunnelunits.h"
@@ -976,6 +977,65 @@ private slots:
         QCOMPARE(workspace.liveCount(), 0);
     }
 
+    void aTunnelsTrafficHasATabOfItsOwn() {
+        Workspace workspace;
+        workspace.show("1", "one");
+        workspace.showTunnel("t", "db");
+        QCOMPARE(workspace.tabs().size(), 2);
+        QCOMPARE(workspace.tabs()[1].toMap()["tunnel"].toString(), QString("t"));
+        // Nothing to ask about before it closes, and no host's.
+        QCOMPARE(workspace.liveCount(), 1);
+        QVERIFY(workspace.focusedHost().isEmpty());
+        workspace.show("1", "one");
+        QCOMPARE(workspace.currentTab(), 0);
+        workspace.showTunnel("t", "db");
+        QCOMPARE(workspace.currentTab(), 1);
+        workspace.showTunnel("u", "back");
+        QCOMPARE(workspace.tabs().size(), 3);
+        workspace.closeTunnel("t");
+        QCOMPARE(workspace.tabs().size(), 2);
+        QCOMPARE(workspace.tabs()[1].toMap()["tunnel"].toString(), QString("u"));
+        workspace.closeTunnel("");
+        QCOMPARE(workspace.tabs().size(), 2);
+    }
+
+    void trafficIsThatOfTheServersConnection() {
+        // The one it forwards has a higher number, and others have their own.
+        const QByteArray sockets =
+            "0 0 10.0.0.9:5000 10.0.0.1:22 users:((\"ssh\",pid=77,fd=9)) cubic bytes_sent:9 bytes_acked:9 bytes_received:9\n"
+            "0 0 10.0.0.9:4000 10.0.0.1:22 users:((\"ssh\",pid=77,fd=3)) cubic bytes_sent:210 bytes_retrans:10 bytes_acked:200 bytes_received:3000\n"
+            "0 0 10.0.0.9:4001 10.0.0.1:22 users:((\"ssh\",pid=777,fd=3)) cubic bytes_acked:1 bytes_received:1\n"
+            "0 0 [::1]:4002 [::1]:22\n";
+        const auto found = Traffic::find(sockets, 77);
+        QCOMPARE(found.connection, QByteArray("10.0.0.9:4000>10.0.0.1:22"));
+        QCOMPARE(found.received, 3000);
+        QCOMPARE(found.sent, 200);
+        QVERIFY(Traffic::find(sockets, 7).connection.isEmpty());
+
+        Traffic traffic;
+        traffic.take("1000 a 5000 100\n20");
+        QVERIFY(!traffic.known() && traffic.samples().isEmpty());
+        QCOMPARE(traffic.received(), 5000.0);
+        traffic.take("00 a 7000 600\n");
+        QVERIFY(traffic.known());
+        QCOMPARE(traffic.down(), 2000.0);
+        QCOMPARE(traffic.up(), 500.0);
+        traffic.take("4000 a 8000 600\n");
+        QCOMPARE(traffic.down(), 500.0);
+        QCOMPARE(traffic.samples().size(), 2);
+        // Lost: the last minute stays, but it isn't how it goes now.
+        traffic.take("-\n");
+        QVERIFY(!traffic.known());
+        QCOMPARE(traffic.samples().size(), 2);
+        // Only a minute is kept.
+        traffic.take("63000 a 8000 600\n");
+        QCOMPARE(traffic.samples().size(), 2);
+        // A new connection counts from the start.
+        traffic.take("64000 b 10 10\n");
+        QVERIFY(!traffic.known() && traffic.samples().isEmpty());
+        QCOMPARE(traffic.received(), 10.0);
+    }
+
     void hostsAreAddedChangedAndRemoved() {
         QTemporaryDir dir;
         FakeKeyring keys;
@@ -1681,6 +1741,7 @@ private slots:
         // or until it is hung up.
         QVERIFY(write(program, "#!/bin/bash\n[ \"$1\" = sftp ] && exec " + sftpServer.toUtf8() + "\n"
                                "if [ \"$1\" = stats ]; then echo molo-stats; echo cores 2; for i in 1 2 3 4 5 6 7 8 9; do echo @; echo \"cpu $((i * 95)) 0 0 $((i * 5)) 0 0 0 0\"; echo load 1 2 3 4; echo MemTotal: 100 kB; echo MemAvailable: 60 kB; echo /dev/x 10 5 5 50% /; echo .; sleep 1; done; exit; fi\n"
+                               "if [ \"$1\" = traffic ]; then for ((i = 1; i < 40; i++)); do echo \"$((i * 1000)) c $((i * 2048)) $((i * (i % 7) * 512))\"; sleep 0.1; done; exec sleep 60; fi\n"
                                "log='" + log.toUtf8() + "'\nif [ -e '" + dir.path().toUtf8() + "/changed' ]; then echo \"changed $2\" >> \"$log\"; echo WARNING; printf '\\033]2;molo:changed\\007'; sleep 0.2; exit 255; fi\ntrap 'echo \"hup $2\" >> \"$log\"; exit' HUP\necho \"$1 $2\" >> \"$log\"\nprintf '\\033]2;molo:login:password\\007'; sleep 0.6; printf '\\033]2;molo:ready\\007'\n"
                                "echo READY-$2\nwhile read -r line; do echo \"$2 typed $line\" >> \"$log\"; [ \"$line\" = bye ] && exit; done\n"));
         QVERIFY(QFile::setPermissions(program, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
@@ -1707,6 +1768,7 @@ private slots:
         FileBrowser::registerType();
         LocalFolder::registerType();
         ServerStats::registerType();
+        Traffic::registerType();
 
         Preferences preferences(dir.path() + "/molo.conf");
         // A server that shows a made-up key, and asks nothing on the way.
@@ -1921,6 +1983,23 @@ private slots:
         QCOMPARE(item(item(line, "memory"), "share")->property("text").toString(), QString("40%"));
         QCOMPARE(item(item(line, "disk-0"), "share")->property("text").toString(), QString("50%"));
         QVERIFY(line->height() < 30);
+        // And how fast the connection goes.
+        auto *rates = item(window->contentItem(), "rates");
+        QVERIFY(rates && rates->isVisible());
+        QTRY_COMPARE(item(rates, "down")->property("text").toString(), QString("↓ 2.0 KiB/s"));
+        QVERIFY(rates->mapToScene({0, 0}).x() >= line->mapToScene({line->width(), 0}).x());
+        // Also in the smallest window, where only the processor and memory are left.
+        {
+            const QSize usual = window->size();
+            window->resize(window->minimumSize());
+            QTRY_VERIFY(!item(line, "swap")->isVisible());
+            auto *memory = item(line, "memory");
+            QTRY_VERIFY(memory->mapToScene({memory->width(), 0}).x() <= rates->mapToScene({0, 0}).x());
+            if (const QString shot = qEnvironmentVariable("MOLO_NARROW_SHOT"); !shot.isEmpty())
+                window->grabWindow().save(shot);
+            window->resize(usual);
+            QTRY_VERIFY(item(line, "swap")->isVisible());
+        }
         // The terminal wears the theme, and follows a switch while connected.
         auto corner = [&] {
             auto *t = terminal(beta);
@@ -2050,7 +2129,8 @@ private slots:
         QCOMPARE(backend.hostCount(), 3);
         QTRY_VERIFY(terminal(second)->hasActiveFocus());
 
-        // Tunnels: Enter switches one, and an unverified one asks first.
+        // Tunnels: Enter switches one and shows its traffic, and an unverified
+        // one asks first.
         QTest::keyClick(window, Qt::Key_P, shift);
         QTRY_VERIFY(search->hasActiveFocus());
         type("db");
@@ -2059,8 +2139,14 @@ private slots:
         units.set("t", "running");
         QTRY_VERIFY(item(window->contentItem(), "tunnel-t"));
         QTRY_COMPARE(item(item(window->contentItem(), "tunnel-t"), "lamp")->property("color").value<QColor>(), theme.accent());
+        QTRY_VERIFY(window->title().startsWith("db "));
+        QTest::keyClick(window, Qt::Key_W, shift);
+        QTRY_COMPARE(workspace.tabs().size(), 1);
+        QCOMPARE(units.log.size(), 1);
+        search->forceActiveFocus();
         QTest::keyClick(window, Qt::Key_Return);
         QCOMPARE(units.log.last(), QString("stop t"));
+        QCOMPARE(workspace.tabs().size(), 1);
         search->setProperty("text", "back");
         QTest::keyClick(window, Qt::Key_Return);
         QTRY_VERIFY(confirm->property("opened").toBool());
@@ -2068,6 +2154,8 @@ private slots:
         QTest::keyClick(window, Qt::Key_Return);
         QCOMPARE(units.log.last(), QString("start u"));
         QTRY_VERIFY(gone(confirm));
+        QCOMPARE(workspace.tabs().size(), 2);
+        workspace.closeTunnel("u");
         search->setProperty("text", "");
         // They are in the folder of their host, which closes on its own here.
         backend.moveHost("1", "Work");
@@ -2397,6 +2485,58 @@ private slots:
         QTest::keyClick(window, Qt::Key_Return);
         QTRY_VERIFY(gone(tunnelDialog));
         QCOMPARE(tunnels.count(), 3);
+
+        // A click switches a tunnel on and shows its traffic in a tab, which
+        // closes without a question and leaves the tunnel on.
+        {
+            search->setProperty("text", "");
+            QTRY_VERIFY(item(window->contentItem(), "tunnel-t"));
+            units.set("t", {});
+            const auto open = workspace.tabs().size();
+            auto row = [&] { return item(window->contentItem(), "tunnel-t"); };
+            click(row());
+            QTRY_COMPARE(units.log.last(), QString("start t"));
+            QCOMPARE(workspace.tabs().size(), open + 1);
+            units.set("t", "running");
+            QTRY_VERIFY(item(window->contentItem(), "received"));
+            auto *received = item(window->contentItem(), "received");
+            QTRY_COMPARE(item(received, "speed")->property("text").toString(), QString("2.0 KiB/s"));
+            QVERIFY(window->title().startsWith("db "));
+            QVERIFY(!item(window->contentItem(), "statsBar")->isVisible());
+            // What is a terminal's does nothing here.
+            QTest::keyClick(window, Qt::Key_D, shift);
+            QTest::keyClick(window, Qt::Key_V, shift);
+            QTest::keyClick(window, Qt::Key_R, shift);
+            QCOMPARE(workspace.tabs().size(), open + 1);
+            if (const QString shot = qEnvironmentVariable("MOLO_TRAFFIC_SHOT"); !shot.isEmpty()) {
+                QTest::qWait(3000);
+                window->grabWindow().save(shot);
+            }
+            // One that fails says why in its tab.
+            units.set("t", "failed");
+            QTRY_COMPARE(item(window->contentItem(), "trafficNote")->property("text").toString(), QString("ssh said no"));
+            QCOMPARE(workspace.tabs().size(), open + 1);
+            units.set("t", "running");
+            // A change of it doesn't close the tab, though it stops for a moment.
+            tunnels.restart("t");
+            QTest::qWait(50);
+            QCOMPARE(workspace.tabs().size(), open + 1);
+            units.set("t", "running");
+            const auto asked = units.log.size();
+            QTest::keyClick(window, Qt::Key_W, shift);
+            QTRY_COMPARE(workspace.tabs().size(), open);
+            QVERIFY(gone(confirm));
+            QCOMPARE(units.log.size(), asked);
+            // Another click only brings it back, and the switch turns it off,
+            // which closes the tab too.
+            click(row());
+            QTRY_COMPARE(workspace.tabs().size(), open + 1);
+            QCOMPARE(units.log.size(), asked);
+            click(item(row(), "lamp"));
+            QTRY_COMPARE(units.log.last(), QString("stop t"));
+            QCOMPARE(units.log.size(), asked + 1);
+            QTRY_COMPARE(workspace.tabs().size(), open);
+        }
 
         // Renaming a connected host renames its tab; deleting asks.
         QTest::keyClick(window, Qt::Key_F, shift);

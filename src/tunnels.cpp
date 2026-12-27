@@ -58,7 +58,8 @@ const Tunnel *Tunnels::find(const QString &id) const {
 }
 
 QString Tunnels::state(const QString &id) const {
-    if (m_pending.contains(id))
+    // Between the stop and the start of a restart it isn't off.
+    if (m_pending.contains(id) || m_restarting.contains(id))
         return "starting";
     if (m_errors.contains(id))
         return "failed";

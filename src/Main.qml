@@ -12,7 +12,7 @@ ApplicationWindow {
     minimumWidth: 640
     minimumHeight: 400
     visible: true
-    title: workspace.focusedPane ? hostName(workspace.focusedHost, workspace.focusedName) + " – Molo" : "Molo"
+    title: workspace.focusedPane ? (inTunnel ? tunnelName(tabInFront.tunnel, tabInFront.name) : hostName(workspace.focusedHost, workspace.focusedName)) + " – Molo" : "Molo"
     color: theme.background
 
     Material.theme: theme.light ? Material.Light : Material.Dark
@@ -40,7 +40,29 @@ ApplicationWindow {
     // match, without marking it.
     readonly property var selectedTunnel: !listsTunnels || selectedFolder ? null : tunnelList.current >= 0 ? tunnels.arranged[tunnelList.current] || null
                                         : search.text !== "" ? tunnels.arranged.find(row => !row.isFolder) || null : null
-    readonly property bool inFiles: { const tab = workspace.tabs[workspace.currentTab]; return tab !== undefined && tab.files }
+    readonly property var tabInFront: workspace.tabs[workspace.currentTab]
+    readonly property bool inFiles: tabInFront !== undefined && tabInFront.files
+    readonly property bool inTunnel: tabInFront !== undefined && tabInFront.tunnel !== ""
+    // A tunnel that is switched off, wherever that was, takes its tab along. One
+    // that failed keeps it, which says why.
+    property var tunnelsOn: ({})
+    onTunnelsByIdChanged: {
+        const before = tunnelsOn, now = {}
+        for (const id in tunnelsById)
+            now[id] = tunnelsById[id].on
+        tunnelsOn = now
+        for (const id in now)
+            if (before[id] && tunnelsById[id].state === "stopped")
+                workspace.closeTunnel(id)
+    }
+    readonly property var tunnelsById: {
+        // Tells when any of them changes.
+        tunnels.count
+        const known = {}
+        for (const tunnel of tunnels.all())
+            known[tunnel.id] = tunnel
+        return known
+    }
     // Hosts outside folders, then each folder with its own. Searching looks into
     // closed ones too.
     readonly property var hostRows: {
@@ -110,6 +132,7 @@ ApplicationWindow {
 
     // A terminal keeps the name it was opened under if its host is deleted.
     function hostName(id, otherwise) { return backend.names[id] || otherwise }
+    function tunnelName(id, otherwise) { return tunnelsById[id] ? tunnelsById[id].name : otherwise }
 
     function pane() {
         for (let i = 0; i < panes.count; ++i) {
@@ -144,6 +167,10 @@ ApplicationWindow {
         }
         focusPane()
     }
+    function showTunnel(tunnel) {
+        workspace.showTunnel(tunnel.id, tunnel.name)
+        focusPane()
+    }
     function askName(title, name, button, action) { nameDialog.ask(title, name, button, action) }
     function addOne() { listsTunnels ? tunnelDialog.edit("") : hostDialog.edit("") }
     function editOne() {
@@ -164,9 +191,11 @@ ApplicationWindow {
             tunnels.stop(tunnel.id)
         else if (tunnel.unverified)
             ask(qsTr("Nobody has confirmed which way this tunnel goes. It would open %1 on the server and lead it to %2 on this computer. Start it?")
-                .arg(tunnel.from).arg(tunnel.to), qsTr("Start"), () => tunnels.start(tunnel.id, true))
-        else
+                .arg(tunnel.from).arg(tunnel.to), qsTr("Start"), () => { showTunnel(tunnel); tunnels.start(tunnel.id, true) })
+        else {
+            showTunnel(tunnel)
             tunnels.start(tunnel.id, false)
+        }
     }
     function splitPane(sideBySide) { another((id, name) => workspace.split(id, name, sideBySide)) }
     // Another terminal of the host that has the keyboard.
@@ -306,7 +335,7 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+Shift+Tab"; enabled: win.open; onActivated: workspace.stepTab(-1) }
     Shortcut { sequence: "Ctrl+Shift+C"; enabled: win.open; onActivated: win.pane().copy() }
     Shortcut { sequence: "Ctrl+Shift+V"; enabled: win.open; onActivated: win.pane().paste() }
-    Shortcut { sequence: "Ctrl+Shift+K"; enabled: win.open && !win.inFiles; onActivated: win.pane().typePassword() }
+    Shortcut { sequence: "Ctrl+Shift+K"; enabled: win.open && !win.inFiles && !win.inTunnel; onActivated: win.pane().typePassword() }
     // As in every terminal, and with + where it takes Shift and where it doesn't.
     Shortcut { sequences: ["Ctrl++", "Ctrl+=", "Ctrl+Shift+="]; enabled: win.open; onActivated: preferences.fontSize += 1 }
     Shortcut { sequence: "Ctrl+-"; enabled: win.open; onActivated: preferences.fontSize -= 1 }
@@ -775,9 +804,8 @@ ApplicationWindow {
 
                                 HoverHandler { id: tunnelHover }
                                 TapHandler {
-                                    onTapped: {
-                                        win.toggleTunnel(tunnelRow.entry)
-                                    }
+                                    // One that is on is shown; its switch turns it off.
+                                    onTapped: tunnelRow.on ? win.showTunnel(tunnelRow.entry) : win.toggleTunnel(tunnelRow.entry)
                                 }
 
                                 ColumnLayout {
@@ -857,6 +885,12 @@ ApplicationWindow {
                                     color: tunnelRow.on ? theme.accent : "transparent"
                                     border.color: tunnelRow.on ? theme.accent : win.muted
                                     opacity: tunnelRow.settling ? 0.5 : 1
+                                    TapHandler {
+                                        // Easier to hit, and not a click on the row too.
+                                        margin: 8
+                                        gesturePolicy: TapHandler.ReleaseWithinBounds
+                                        onTapped: win.toggleTunnel(tunnelRow.entry)
+                                    }
                                     Rectangle {
                                         x: tunnelRow.on ? parent.width - width - 3 : 3
                                         anchors.verticalCenter: parent.verticalCenter
@@ -965,11 +999,12 @@ ApplicationWindow {
                                 anchors.right: closeButton.left
                                 anchors.leftMargin: 14
                                 anchors.verticalCenter: parent.verticalCenter
-                                readonly property string name: win.hostName(tab.modelData.host, tab.modelData.name)
-                                text: tab.modelData.files ? qsTr("%1: files").arg(name) : name
+                                readonly property bool traffic: tab.modelData.tunnel !== ""
+                                readonly property string name: traffic ? win.tunnelName(tab.modelData.tunnel, tab.modelData.name) : win.hostName(tab.modelData.host, tab.modelData.name)
+                                text: traffic ? qsTr("%1: traffic").arg(name) : tab.modelData.files ? qsTr("%1: files").arg(name) : name
                                 textFormat: Text.PlainText
                                 elide: Text.ElideRight
-                                color: tab.modelData.live || tab.modelData.files ? theme.foreground : win.muted
+                                color: tab.modelData.live || tab.modelData.files || traffic ? theme.foreground : win.muted
                             }
                             ToolButton {
                                 id: closeButton
@@ -1137,7 +1172,7 @@ ApplicationWindow {
         onRemoveRequested: host => win.ask(
             host.tunnels > 0 ? qsTr("Delete %1 and its %Ln tunnels? This can't be undone.", "", host.tunnels).arg(host.name)
                              : qsTr("Delete %1? This can't be undone.").arg(host.name),
-            qsTr("Delete"), () => { hostDialog.close(); tunnels.stopHost(host.id); backend.removeHost(host.id) })
+            qsTr("Delete"), () => { hostDialog.close(); tunnels.all().filter(tunnel => tunnel.host === host.id).forEach(tunnel => workspace.closeTunnel(tunnel.id)); tunnels.stopHost(host.id); backend.removeHost(host.id) })
     }
 
     TunnelDialog {
@@ -1147,7 +1182,7 @@ ApplicationWindow {
         onClosed: win.focusPane()
         onRemoveRequested: tunnel => win.ask(
             qsTr("Delete the tunnel %1? This can't be undone.").arg(tunnel.label || tunnel.bindPort),
-            qsTr("Delete"), () => { tunnelDialog.close(); tunnels.stop(tunnel.id); backend.removeTunnel(tunnel.id) })
+            qsTr("Delete"), () => { tunnelDialog.close(); workspace.closeTunnel(tunnel.id); tunnels.stop(tunnel.id); backend.removeTunnel(tunnel.id) })
     }
 
     ExportDialog {

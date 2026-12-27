@@ -25,6 +25,7 @@
 #include "ssh.h"
 #include "store.h"
 #include "translator.h"
+#include "traffic.h"
 #include "tunnels.h"
 #include "tunnelunits.h"
 
@@ -286,6 +287,8 @@ int runCommand(int argc, char *argv[]) {
         return Ssh::runCommand(QString::fromLocal8Bit(argv[2]), QString::fromLocal8Bit(argv[3]), QCoreApplication::applicationFilePath());
     if (command == "stats" && argc == 3)
         return Ssh::runStats(QString::fromLocal8Bit(argv[2]), ServerStats::script(), QCoreApplication::applicationFilePath());
+    if (command == "traffic" && argc == 4)
+        return Traffic::run(QString::fromLocal8Bit(argv[2]), QString::fromLocal8Bit(argv[3]));
     if (command == "mcp" && argc == 2)
         return serveMcp(app);
     if (command == "watch" && argc == 2)

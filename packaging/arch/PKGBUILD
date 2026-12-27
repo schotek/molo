@@ -9,7 +9,7 @@ pkgdesc="SSH hosts, terminals, files and tunnels for Omarchy"
 arch=('x86_64' 'aarch64')
 url="https://github.com/schotek/molo"
 license=('MIT')
-depends=('glibc' 'hicolor-icon-theme' 'libgcc' 'libsecret' 'libstdc++' 'openssh' 'openssl' 'qmltermwidget'
+depends=('glibc' 'hicolor-icon-theme' 'iproute2' 'libgcc' 'libsecret' 'libstdc++' 'openssh' 'openssl' 'qmltermwidget'
          'qt6-base' 'qt6-declarative' 'qt6-svg' 'qt6-wayland' 'systemd' 'xdg-utils')
 makedepends=('cmake' 'git')
 # The tests look at the window, which needs letters to draw.
