@@ -1,9 +1,37 @@
 # Molo
 
-SSH hosts, terminals, files and tunnels for Omarchy. Molo keeps a searchable list of hosts and
-opens them with the system's `ssh`; passwords live in the desktop's keyring.
+Molo manages SSH hosts, terminals, SFTP transfers and tunnels on **Omarchy**
+and **macOS**. Both apps use the system SSH client and can exchange
+encrypted `.molo` backups. Saved passwords live in the desktop keyring on
+Linux and in Keychain on the Mac.
 
-![Two terminals of one host, side by side](docs/terminals.png)
+| Platform | Get started | Guide |
+| --- | --- | --- |
+| Omarchy | [Install the Linux package](#install) | [Hosts](#hosts) · [Files](#files) · [Tunnels](#tunnels) · [Shortcuts](#shortcuts) |
+| macOS 27+ | [Build the native app](#macos) | [Mac guide](macos/README.md) · [Import a backup](macos/README.md#backups) · [MCP](macos/README.md#mcp) |
+
+![Two terminals of one host, side by side on Omarchy](docs/terminals.png)
+
+## macOS
+
+The native SwiftUI app includes split terminals, Quick Look previews,
+drag-and-drop uploads from Finder, live traffic graphs and menu bar controls
+for tunnels. Closing the main window keeps tunnels running until you quit Molo.
+
+With Xcode, the macOS 27 SDK and Homebrew installed, run the following
+from the repository root.
+
+```sh
+brew install libsodium
+bin/build-macos
+open build/Molo.app
+```
+
+Press **⌘N** to add a host or **⌘⇧I** to import existing connections.
+See the [Mac guide](macos/README.md) for credentials, keyboard shortcuts,
+MCP permissions, testing and DMG packaging.
+
+The rest of this page covers **Omarchy**.
 
 ## Install
 
