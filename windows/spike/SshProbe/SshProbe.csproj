@@ -1,0 +1,23 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="SSH.NET" Version="2026.0.1" />
+    <PackageReference Include="Krafs.Publicizer" Version="2.3.0" PrivateAssets="all" />
+    <!-- One login per host: SFTP and every other channel go over the session the
+         terminal opened. SSH.NET keeps that session internal, so it is made visible. -->
+    <Publicize Include="Renci.SshNet:Renci.SshNet.BaseClient.Session" />
+    <Publicize Include="Renci.SshNet:Renci.SshNet.ISession" />
+    <Publicize Include="Renci.SshNet:Renci.SshNet.IServiceFactory" />
+    <Publicize Include="Renci.SshNet:Renci.SshNet.BaseClient.ServiceFactory" />
+    <Publicize Include="Renci.SshNet:Renci.SshNet.ISubsystemSession" />
+    <Publicize Include="Renci.SshNet:Renci.SshNet.Sftp.ISftpSession" />
+    <Publicize Include="Renci.SshNet:Renci.SshNet.Sftp.ISftpResponseFactory" />
+    <Publicize Include="Renci.SshNet:Renci.SshNet.Sftp.SftpResponseFactory" />
+    <Publicize Include="Renci.SshNet:Renci.SshNet.Sftp.Flags" />
+  </ItemGroup>
+</Project>

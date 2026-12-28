@@ -1,0 +1,13 @@
+<Window x:Class="MoloSpike.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="Molo">
+  <Window.SystemBackdrop>
+    <MicaBackdrop />
+  </Window.SystemBackdrop>
+  <Grid RowDefinitions="32,*,Auto">
+    <TextBlock x:Name="Header" Margin="16,0" VerticalAlignment="Center" Style="{StaticResource CaptionTextBlockStyle}" Text="Molo" />
+    <WebView2 x:Name="Terminal" Grid.Row="1" Margin="8,4,8,0" DefaultBackgroundColor="Transparent" />
+    <TextBlock x:Name="Status" Grid.Row="2" Margin="16,6" Style="{StaticResource CaptionTextBlockStyle}" Text="Connecting…" />
+  </Grid>
+</Window>

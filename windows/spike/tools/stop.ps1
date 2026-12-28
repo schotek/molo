@@ -1,0 +1,1 @@
+Get-Process MoloSpike -ErrorAction SilentlyContinue | Stop-Process -Force
