@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Molo.Store;
 using Molo.Tabs;
+using Molo.Tunnels;
 using Windows.Foundation;
 using Windows.Graphics;
 using Windows.System;
@@ -21,8 +22,13 @@ public sealed partial class MainWindow : Window {
     readonly ObservableCollection<RowItem> rows = [];
     readonly FileSystemWatcher watcher;
     readonly DispatcherTimer reloadSoon = new() { Interval = TimeSpan.FromMilliseconds(80) };
+    readonly ObservableCollection<TunnelItem> tunnelRows = [];
+    readonly Tray tray = new();
+    // Which tunnels were on, so one that goes off takes its tab along.
+    Dictionary<string, bool> tunnelsOn = [];
     int focusedBefore;
-    bool syncingTabs, leaving;
+    // leaving: hidden in the notification area; closing: for good.
+    bool syncingTabs, leaving, listsTunnels, quitting, closing;
     double sideWidthAtDrag;
 
     static App Molo => App.Current!;
@@ -44,13 +50,20 @@ public sealed partial class MainWindow : Window {
         EmptyText.Text = T("Pick a host on the left to connect to it, or add one with Ctrl+Shift+N.");
         SideColumn.Width = new GridLength(Molo.Preferences.SideWidth);
 
+        HostsItem.Text = T("Hosts");
+        TunnelsItem.Text = T("Tunnels");
+        SideSwitch.SelectionChanged += (_, _) => ListTunnels(SideSwitch.SelectedItem == TunnelsItem);
+        Notice.Title = "";
         HostList.ItemsSource = rows;
-        HostList.ItemClick += (_, e) => Activate((RowItem)e.ClickedItem);
+        HostList.ItemClick += (_, e) => {
+            if (e.ClickedItem is RowItem row) Activate(row);
+            else if (e.ClickedItem is TunnelItem tunnel) Activate(tunnel);
+        };
         HostList.KeyDown += OnListKey;
         HostList.RightTapped += OnListMenu;
         Search.TextChanged += (_, _) => FillList();
         Search.KeyDown += OnSearchKey;
-        AddButton.Click += (_, _) => _ = EditHost("");
+        AddButton.Click += (_, _) => _ = listsTunnels ? EditTunnel("") : EditHost("");
         HelpButton.Click += (_, _) => _ = ShowHelp();
         Root.PreviewKeyDown += OnKey;
 
@@ -97,9 +110,176 @@ public sealed partial class MainWindow : Window {
         Root.Loaded += (_, _) => Search.Focus(FocusState.Programmatic);
     }
 
+    // Once the app has what runs the tunnels.
+    public void Start() {
+        Molo.Tunnels.Changed += () => DispatcherQueue.TryEnqueue(TunnelsChanged);
+        Molo.Tunnels.Failed += (_, message) => DispatcherQueue.TryEnqueue(() => ShowNotice(message));
+        TunnelItem.Switched = (item, on) => _ = Switch(item.Row, on);
+        tray.Clicked = Molo.ShowWindow;
+        tray.Menu = () => [
+            (T("Open Molo"), Molo.ShowWindow),
+            ("", () => { }),
+            (T("Stop the tunnels and quit"), Quit),
+        ];
+        TunnelsChanged();
+    }
+
+    void ShowNotice(string message) {
+        Notice.Message = message;
+        Notice.IsOpen = true;
+    }
+
+    // ---- Tunnels ----
+
+    void ListTunnels(bool tunnels) {
+        if (listsTunnels == tunnels)
+            return;
+        listsTunnels = tunnels;
+        SideSwitch.SelectedItem = tunnels ? TunnelsItem : HostsItem;
+        HostList.ItemTemplateSelector = (DataTemplateSelector)Root.Resources[tunnels ? "TunnelTemplates" : "RowTemplates"];
+        HostList.ItemsSource = tunnels ? tunnelRows : rows;
+        Search.PlaceholderText = tunnels ? T("Search tunnels") + "  (Ctrl+Shift+P)" : T("Search hosts") + "  (Ctrl+Shift+F)";
+        AddText.Text = tunnels ? T("New tunnel") : T("New host");
+        ToolTipService.SetToolTip(AddButton, AddText.Text + " (Ctrl+Shift+N)");
+        FillList();
+    }
+
+    void FillTunnels() {
+        var now = Molo.Tunnels.Rows(Search.Text, Hosts.Folders, Molo.Preferences.ClosedTunnelFolders);
+        // The same rows keep their items, so a switch isn't made anew under the pointer.
+        if (now.Select(r => (r.Id, r.IsFolder, r.Name)).SequenceEqual(tunnelRows.Select(i => (i.Id, i.IsFolder, i.Row.Name))) && now.Count == tunnelRows.Count) {
+            for (var i = 0; i < now.Count; i++)
+                tunnelRows[i].Update(now[i]);
+        } else {
+            var selected = (HostList.SelectedItem as TunnelItem)?.Id;
+            tunnelRows.Clear();
+            foreach (var row in now)
+                tunnelRows.Add(new TunnelItem(row));
+            if (selected != null)
+                HostList.SelectedItem = tunnelRows.FirstOrDefault(r => r.Id == selected && !r.IsFolder);
+        }
+        ListHint.Text = Molo.Tunnels.All().Count == 0 ? T("No tunnels yet. Add one with +").Replace("+", T("New tunnel")) : tunnelRows.Count == 0 ? T("No tunnel matches") : "";
+        ListHint.Visibility = ListHint.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    void TunnelsChanged() {
+        if (Molo.Tunnels == null)
+            return;
+        var all = Molo.Tunnels.All();
+        var on = Molo.Tunnels.OnCount;
+        TunnelsItem.Text = on > 0 ? T("Tunnels (%1 on)", on.ToString()) : T("Tunnels");
+        // One that was on and is now off, wherever that was, takes its tab along.
+        var now = all.ToDictionary(t => t.Id, t => t.On);
+        foreach (var (id, was) in tunnelsOn)
+            if (was && now.TryGetValue(id, out var still) && !still && Molo.Tunnels.Row(id)?.State == TunnelState.Stopped)
+                workspace.CloseTunnel(id);
+        tunnelsOn = now;
+        if (listsTunnels)
+            FillTunnels();
+        foreach (var pane in panes.Values.OfType<TunnelPane>())
+            pane.Refresh();
+        if (on > 0 && !AppWindow.IsVisible)
+            tray.Show("Molo – " + T("Tunnels (%1 on)", on.ToString()));
+        else
+            tray.Hide();
+        // Nothing keeps a closed window's Molo running any more.
+        if (on == 0 && !AppWindow.IsVisible && leaving) {
+            closing = true;
+            Close();
+        }
+    }
+
+    TunnelItem? PickedTunnel => HostList.SelectedItem as TunnelItem is { IsFolder: false } t ? t
+        : Search.Text.Length > 0 ? tunnelRows.FirstOrDefault(t => !t.IsFolder) : null;
+
+    void Activate(TunnelItem item) {
+        if (item.IsFolder) {
+            if (Search.Text.Length == 0) {
+                Molo.Preferences.CloseTunnelFolder(item.Name, !item.Row.Closed);
+                FillTunnels();
+                HostList.SelectedItem = tunnelRows.FirstOrDefault(r => r.IsFolder && r.Name == item.Name);
+            }
+            return;
+        }
+        if (item.On)
+            workspace.ShowTunnel(item.Id, item.Name);
+        else
+            _ = Switch(item.Row, true);
+    }
+
+    // An unverified one is asked about first: it may well open a port on the wrong side.
+    async Task Switch(TunnelRow row, bool on) {
+        if (!on) {
+            Molo.Tunnels.Stop(row.Id);
+            return;
+        }
+        var confirmed = false;
+        if (row.Unverified) {
+            if (!await Dialogs.Ask(Root.XamlRoot, T("Nobody has confirmed which way this tunnel goes. It would open %1 on the server and lead it to %2 on this computer. Start it?", row.From, row.To), T("Start"))) {
+                TunnelsChanged();
+                return;
+            }
+            confirmed = true;
+        }
+        Notice.IsOpen = false;
+        workspace.ShowTunnel(row.Id, row.Name);
+        Molo.Tunnels.Start(row.Id, confirmed);
+    }
+
+    async Task EditTunnel(string id) {
+        if (Dialogs.Open > 0)
+            return;
+        var (outcome, saved) = await TunnelDialog.Edit(Root.XamlRoot, Hosts, id);
+        if (outcome == Dialogs.HostOutcome.DeleteRequested) {
+            var row = Molo.Tunnels.Row(id);
+            if (row != null && await Dialogs.Ask(Root.XamlRoot, T("Delete the tunnel %1? This can't be undone.", row.Name), T("Delete"))) {
+                workspace.CloseTunnel(id);
+                Molo.Tunnels.Stop(id);
+                Change(() => Hosts.RemoveTunnel(id));
+            }
+        } else if (outcome == Dialogs.HostOutcome.Saved) {
+            Molo.Tunnels.Restart(saved);
+            ListTunnels(true);
+            FillList();
+            Sync();
+            if (tunnelRows.FirstOrDefault(r => r.Id == saved) is { } item)
+                HostList.ScrollIntoView(item);
+        }
+    }
+
+    void ShowTunnelMenu(TunnelItem item, UIElement at, Point where) {
+        var menu = new MenuFlyout();
+        void Add(string text, Action act, string keys = "") {
+            var entry = new MenuFlyoutItem { Text = text, KeyboardAcceleratorTextOverride = keys };
+            entry.Click += (_, _) => act();
+            menu.Items.Add(entry);
+        }
+        if (item.IsFolder) {
+            Add(T("Rename…"), () => _ = RenameFolder(item.Name));
+        } else {
+            Add(item.On ? T("Turn off") : T("Turn on"), () => _ = Switch(item.Row, !item.On));
+            if (item.On)
+                Add(T("Show"), () => workspace.ShowTunnel(item.Id, item.Name));
+            menu.Items.Add(new MenuFlyoutSeparator());
+            Add(T("Edit tunnel"), () => _ = EditTunnel(item.Id), "Ctrl+Shift+E");
+            Add(T("Delete"), async () => {
+                if (await Dialogs.Ask(Root.XamlRoot, T("Delete the tunnel %1? This can't be undone.", item.Name), T("Delete"))) {
+                    workspace.CloseTunnel(item.Id);
+                    Molo.Tunnels.Stop(item.Id);
+                    Change(() => Hosts.RemoveTunnel(item.Id));
+                }
+            });
+        }
+        menu.ShowAt(at, where);
+    }
+
     // ---- The side list ----
 
     void FillList() {
+        if (listsTunnels) {
+            FillTunnels();
+            return;
+        }
         var selected = (HostList.SelectedItem as RowItem)?.Id;
         var live = workspace.LiveHosts;
         rows.Clear();
@@ -134,8 +314,8 @@ public sealed partial class MainWindow : Window {
         switch (e.Key) {
         case VirtualKey.Down:
         case VirtualKey.Up:
-            if (rows.Count == 0) break;
-            HostList.SelectedIndex = e.Key == VirtualKey.Down ? 0 : rows.Count - 1;
+            if (HostList.Items.Count == 0) break;
+            HostList.SelectedIndex = e.Key == VirtualKey.Down ? 0 : HostList.Items.Count - 1;
             (HostList.ContainerFromIndex(HostList.SelectedIndex) as ListViewItem)?.Focus(FocusState.Keyboard);
             e.Handled = true;
             break;
@@ -144,7 +324,10 @@ public sealed partial class MainWindow : Window {
             e.Handled = true;
             break;
         case VirtualKey.Enter:
-            if (Picked is { } host) Show(host.Id, host.Name);
+            if (listsTunnels) {
+                if (PickedTunnel is { } tunnel) _ = Switch(tunnel.Row, !tunnel.On);
+            } else if (Picked is { } host)
+                Show(host.Id, host.Name);
             e.Handled = true;
             break;
         }
@@ -154,6 +337,9 @@ public sealed partial class MainWindow : Window {
         if (e.Key == VirtualKey.Enter && HostList.SelectedItem is RowItem row) {
             Activate(row);
             e.Handled = true;
+        } else if (e.Key == VirtualKey.Enter && HostList.SelectedItem is TunnelItem tunnel) {
+            Activate(tunnel);
+            e.Handled = true;
         } else if (e.Key == VirtualKey.Escape) {
             Search.Focus(FocusState.Keyboard);
             e.Handled = true;
@@ -161,6 +347,11 @@ public sealed partial class MainWindow : Window {
     }
 
     void OnListMenu(object sender, RightTappedRoutedEventArgs e) {
+        if ((e.OriginalSource as FrameworkElement)?.DataContext is TunnelItem tunnel) {
+            e.Handled = true;
+            ShowTunnelMenu(tunnel, (UIElement)e.OriginalSource, e.GetPosition((UIElement)e.OriginalSource));
+            return;
+        }
         if ((e.OriginalSource as FrameworkElement)?.DataContext is not RowItem row)
             return;
         e.Handled = true;
@@ -243,8 +434,13 @@ public sealed partial class MainWindow : Window {
         var question = info.Tunnels > 0
             ? N("Delete %1 and its %Ln tunnels? This can't be undone.", info.Tunnels, info.Host.Name)
             : T("Delete %1? This can't be undone.", info.Host.Name);
-        if (await Dialogs.Ask(Root.XamlRoot, question, T("Delete")))
+        if (await Dialogs.Ask(Root.XamlRoot, question, T("Delete"))) {
+            // Its tunnels would otherwise run on unseen.
+            foreach (var t in Hosts.Store.Tunnels.Where(t => t.Host == id))
+                workspace.CloseTunnel(t.Id);
+            Molo.Tunnels.StopHost(id);
             Change(() => Hosts.RemoveHost(id));
+        }
     }
 
     // ---- Tabs and panes ----
@@ -270,8 +466,8 @@ public sealed partial class MainWindow : Window {
     void Sync() {
         var placed = workspace.Panes;
         foreach (var p in placed.Where(p => !panes.ContainsKey(p.Id))) {
-            Pane pane = p.Files
-                ? new FilesPane(p.Id, p.Host, Hosts.NameOf(p.Host, p.Name), (DataTemplate)Root.Resources["FileTemplate"])
+            Pane pane = p.Tunnel.Length > 0 ? new TunnelPane(p.Id, p.Host, p.Tunnel, p.Name)
+                : p.Files ? new FilesPane(p.Id, p.Host, Hosts.NameOf(p.Host, p.Name), (DataTemplate)Root.Resources["FileTemplate"])
                 : new TerminalPane(p.Id, p.Host, Hosts.NameOf(p.Host, p.Name));
             pane.Entered += t => workspace.FocusPane(t.PaneId);
             pane.LiveChanged += t => {
@@ -301,15 +497,15 @@ public sealed partial class MainWindow : Window {
             Tabs.TabItems.Add(new TabViewItem());
         for (var i = 0; i < tabs.Count; i++) {
             var item = (TabViewItem)Tabs.TabItems[i];
-            var glyph = tabs[i].Files ? "\xE8B7" : "\xE756";
+            var glyph = tabs[i].Tunnel.Length > 0 ? "\xE71B" : tabs[i].Files ? "\xE8B7" : "\xE756";
             if ((item.IconSource as FontIconSource)?.Glyph != glyph)
                 item.IconSource = new FontIconSource { Glyph = glyph };
-            var name = Hosts.NameOf(tabs[i].Host, tabs[i].Name);
+            var name = tabs[i].Tunnel.Length > 0 ? Molo.Tunnels?.Row(tabs[i].Tunnel)?.Name ?? tabs[i].Name : Hosts.NameOf(tabs[i].Host, tabs[i].Name);
             if (tabs[i].Files)
                 name = T("%1: files", name);
             if (!Equals(item.Header, name))
                 item.Header = name;
-            item.Opacity = tabs[i].Live || tabs[i].Files ? 1 : 0.6;
+            item.Opacity = tabs[i].Live || tabs[i].Files || tabs[i].Tunnel.Length > 0 ? 1 : 0.6;
         }
         Tabs.SelectedIndex = workspace.CurrentTab;
         syncingTabs = false;
@@ -425,20 +621,54 @@ public sealed partial class MainWindow : Window {
             await HangUpThen(workspace.LiveIn(index), Hosts.NameOf(tab.Host, tab.Name), () => workspace.CloseTab(index));
     }
 
-    async void OnClosing(Microsoft.UI.Windowing.AppWindow sender, Microsoft.UI.Windowing.AppWindowClosingEventArgs e) {
-        if (leaving || workspace.LiveCount == 0 && !workspace.TransfersIn(-1)) {
+    // The window's close button, Alt+F4 and Ctrl+Shift+Q all ask the same.
+    void OnClosing(Microsoft.UI.Windowing.AppWindow sender, Microsoft.UI.Windowing.AppWindowClosingEventArgs e) {
+        if (closing) {
             Shutdown();
             return;
         }
         e.Cancel = true;
+        _ = TryClose();
+    }
+
+    async Task TryClose() {
         if (!await StopTransfers(workspace.TransfersIn(-1)))
             return;
         var first = workspace.LiveHosts.FirstOrDefault();
-        if (await HangUpThen(workspace.LiveCount, Hosts.NameOf(first.Key ?? "", first.Value ?? ""), () => leaving = true))
-            Close();
+        if (workspace.LiveCount > 0 && !await HangUpThen(workspace.LiveCount, Hosts.NameOf(first.Key ?? "", first.Value ?? ""), () => { }))
+            return;
+        // Tunnels run inside Molo: closing the window leaves them on, in the notification area.
+        if (!quitting && Molo.Tunnels.OnCount > 0) {
+            leaving = true;
+            foreach (var id in panes.Keys.ToList())
+                if (panes[id] is not TunnelPane)
+                    workspace.ClosePane(id);
+            AppWindow.Hide();
+            TunnelsChanged();
+            return;
+        }
+        closing = true;
+        Close();
+    }
+
+    // Back from the notification area, or from a second start.
+    public void Reveal() {
+        leaving = false;
+        AppWindow.Show();
+        Activate();
+        TunnelsChanged();
+    }
+
+    // From the notification area: the tunnels end with Molo.
+    void Quit() {
+        quitting = true;
+        Molo.Tunnels.Dispose();
+        _ = TryClose();
     }
 
     void Shutdown() {
+        tray.Dispose();
+        Molo.Tunnels?.Dispose();
         foreach (var pane in panes.Values)
             pane.Close();
         watcher.Dispose();
@@ -534,11 +764,13 @@ public sealed partial class MainWindow : Window {
         var known = Hosts.Store.Host(host) != null;
         switch (key) {
         case "Ctrl+Shift+F":
+        case "Ctrl+Shift+P":
+            ListTunnels(key == "Ctrl+Shift+P");
             Search.Focus(FocusState.Keyboard);
             Search.SelectAll();
             return true;
         case "Ctrl+Shift+N":
-            _ = EditHost("");
+            _ = listsTunnels ? EditTunnel("") : EditHost("");
             return true;
         case "Ctrl+Shift+O":
             if (HostList.FocusState != FocusState.Unfocused || Search.FocusState != FocusState.Unfocused || pane == null) {
@@ -548,6 +780,9 @@ public sealed partial class MainWindow : Window {
             } else if (known)
                 workspace.ShowFiles(host, hostName);
             return true;
+        case "Ctrl+Shift+E" when listsTunnels && PickedTunnel is { } picked:
+            _ = EditTunnel(picked.Id);
+            return true;
         case "Ctrl+Shift+E":
             if (HostList.FocusState != FocusState.Unfocused || Search.FocusState != FocusState.Unfocused ? Picked is { } p && Go(() => _ = EditHost(p.Id)) : known && Go(() => _ = EditHost(host)))
                 return true;
@@ -556,7 +791,7 @@ public sealed partial class MainWindow : Window {
             _ = ShowHelp();
             return true;
         case "Ctrl+Shift+Q":
-            Close();
+            _ = TryClose();
             return true;
         case "Ctrl+Tab":
             workspace.StepTab(1);
@@ -606,6 +841,7 @@ public sealed partial class MainWindow : Window {
         table.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         (string Keys, string What)[] all = [
             ("Ctrl+Shift+F", T("Search hosts")),
+            ("Ctrl+Shift+P", T("Search tunnels")),
             ("Ctrl+Shift+N", T("New host")),
             ("Ctrl+Shift+E", T("Edit host")),
             ("Ctrl+Shift+O", T("Files of the host")),
@@ -643,6 +879,9 @@ public sealed partial class MainWindow : Window {
         rows = rows.Select(r => (r.IsFolder ? "[" + r.Name + "]" : r.Name) + (r.Live ? " *" : "")),
         dialogs = Dialogs.Open,
         files = (Focused as FilesPane)?.State(),
+        side = listsTunnels ? "tunnels" : "hosts",
+        tunnels = Molo.Tunnels?.All().Select(t => new { t.Id, t.Name, t.From, t.To, state = t.State.ToString(), t.Error }),
+        visible = AppWindow.IsVisible,
     };
 
     public Task<object> Files(string verb, string rest) => Focused is FilesPane f ? f.Dev(verb, rest) : Task.FromResult<object>(false);
@@ -652,6 +891,14 @@ public sealed partial class MainWindow : Window {
         if (host == null)
             return false;
         Show(host.Id, host.Name);
+        return true;
+    }
+
+    public bool SwitchTunnel(string name, bool on) {
+        var row = Molo.Tunnels.All().FirstOrDefault(t => t.Name == name || t.Id == name);
+        if (row == null)
+            return false;
+        _ = Switch(row, on);
         return true;
     }
 

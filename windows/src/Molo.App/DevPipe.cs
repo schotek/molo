@@ -37,6 +37,9 @@ static class DevPipe {
                     "dialog" => await OnUi(window, () => Task.FromResult(Dialog())),
                     "press" => await OnUi(window, () => Task.FromResult<object>(Press(rest))),
                     "fill" => await OnUi(window, () => Task.FromResult<object>(Fill(rest))),
+                    // tunnel on|off <name>
+                    "tunnel" => await OnUi(window, () => Task.FromResult<object>(window.SwitchTunnel(rest[(rest.IndexOf(' ') + 1)..], rest.StartsWith("on")))),
+                    "combo" => await OnUi(window, () => Task.FromResult<object>(Combo(rest))),
                     "click" => await OnUi(window, () => Task.FromResult<object>(Click(window, rest))),
                     // go local|remote <path>, pick local|remote <a|b>, fkey F5
                     "go" or "pick" => await OnUi(window, () => window.Files(verb, rest)),
@@ -102,6 +105,17 @@ static class DevPipe {
         if (n >= fields.Count)
             return false;
         if (fields[n] is TextBox box) box.Text = text; else ((PasswordBox)fields[n]).Password = text;
+        return true;
+    }
+
+    // "<n> <index>": picks in the dialog's n-th combo box.
+    static bool Combo(string what) {
+        var parts = what.Split(' ');
+        var boxes = DialogTree().OfType<ComboBox>().ToList();
+        var n = int.Parse(parts[0]);
+        if (n >= boxes.Count)
+            return false;
+        boxes[n].SelectedIndex = int.Parse(parts[1]);
         return true;
     }
 

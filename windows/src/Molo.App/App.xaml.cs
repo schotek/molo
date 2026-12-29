@@ -4,6 +4,7 @@ using Molo.Secrets;
 using Molo.Ssh;
 using Molo.Store;
 using Molo.Text;
+using Molo.Tunnels;
 
 namespace Molo.App;
 
@@ -15,6 +16,7 @@ public partial class App : Application {
     public Preferences Preferences { get; } = new();
     public SessionPool Sessions { get; private set; } = null!;
     public IKeyring Keyring { get; } = new CredentialKeyring();
+    public TunnelRunner Tunnels { get; private set; } = null!;
     MainWindow? window;
 
     public App() {
@@ -42,6 +44,12 @@ public partial class App : Application {
                 string.Equals(h.Address, address, StringComparison.OrdinalIgnoreCase) && h.Port == port && (user.Length == 0 || h.Username == user))?.Identity ?? "",
         };
         Sessions = new SessionPool(connector);
+        Tunnels = new TunnelRunner(() => Hosts.Store, (request, cancel) => connector.ConnectAsync(request, null, cancel));
+        Tunnels.Opened += tunnel => {
+            if (!tunnel.Remote && tunnel.Browser)
+                window.DispatcherQueue.TryEnqueue(() => _ = OpenInBrowser(tunnel));
+        };
+        window.Start();
         window.Activate();
 #if DEBUG
         DevPipe.Start(window);
@@ -54,8 +62,14 @@ public partial class App : Application {
         } catch (IOException) { }
     }
 
-    public void ShowWindow() => window?.DispatcherQueue.TryEnqueue(() => {
-        window.AppWindow.Show();
-        window.Activate();
-    });
+    static async Task OpenInBrowser(Store.Tunnel tunnel) {
+        var secure = await Browse.IsSecureAsync(tunnel);
+        try {
+            await Windows.System.Launcher.LaunchUriAsync(new Uri(Browse.Url(tunnel, secure)));
+        } catch (Exception e) {
+            Log("browser: " + e.Message);
+        }
+    }
+
+    public void ShowWindow() => window?.DispatcherQueue.TryEnqueue(() => window.Reveal());
 }

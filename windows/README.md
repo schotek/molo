@@ -28,6 +28,12 @@ Files dragged in from Explorer go to the server. Transfers queue up under the
 panels, with their speed and what is left, and can be stopped; a download
 appears under its name only once it is whole.
 
+Tunnels (Ctrl+Shift+P) run inside Molo, each on a connection of its own, as on
+Linux, where systemd runs them. One that was up and lost its connection tries
+again, more slowly each time; one that never came up says why. Closing the window
+leaves them on, with Molo's icon in the notification area; Molo ends with the
+last of them, or from that icon's menu.
+
 Strings come from Linux's catalogs (`src/i18n`) as they are; `src/Molo.App/i18n`
 adds what only Windows says.
 
@@ -55,6 +61,8 @@ The development pipe is compiled into Debug builds only.
 | `Tabs/Workspace` | Tabs and their splits, as fractions of the window; focus by direction |
 | `Store/HostBook` | The side list, search without accents, saving and deleting hosts and folders |
 | `FileManager/` | The two panels' folders, this computer's side, a host's side with its queue of transfers |
+| `Tunnels/TunnelRunner` | The tunnels, each on its own connection; their state, and trying again |
+| `Store/HostBookTunnels` | Saving and deleting tunnels, as the dialog does |
 | `Text/Translator` | Linux's JSON catalogs, with their plural rules |
 
 SFTP needs internals of SSH.NET, made visible with Krafs.Publicizer; the version
@@ -68,5 +76,5 @@ Integration tests are skipped unless their server is given:
 
 | Variable | Server |
 | --- | --- |
-| `MOLO_TEST_SSH=host:port:user:<keys folder>` | Logins and host keys only: `client_ed25519`, and `client_enc` with the passphrase `molo pass`. `spike/tools/test-sshd.sh` starts one on 127.0.0.1:2222. No channels: Windows' sshd started as a user opens a console window for each, SFTP's too |
+| `MOLO_TEST_SSH=host:port:user:<keys folder>` | Logins, host keys and tunnels (forwards start no console): `client_ed25519`, and `client_enc` with the passphrase `molo pass`. `spike/tools/test-sshd.sh` starts one on 127.0.0.1:2222. No channels: Windows' sshd started as a user opens a console window for each, SFTP's too |
 | `MOLO_TEST_LINUX=host:port:user` | Password logins, terminals, SFTP and ProxyJump; the password as the generic credential `Molo-test/linux` (`cmdkey /generic:Molo-test/linux /user:<user> /pass`). ProxyJump is skipped when the server doesn't forward |

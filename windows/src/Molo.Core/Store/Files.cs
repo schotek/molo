@@ -15,7 +15,15 @@ public static class Files {
                 stream.Write(contents);
                 stream.Flush(true);
             }
-            File.Move(temp, path, overwrite: true);
+            // Someone reading the old one holds it for a moment: wait that out.
+            for (var attempt = 0; ; attempt++) {
+                try {
+                    File.Move(temp, path, overwrite: true);
+                    break;
+                } catch (Exception e) when (e is UnauthorizedAccessException or IOException && attempt < 20) {
+                    Thread.Sleep(25);
+                }
+            }
         } finally {
             if (File.Exists(temp))
                 File.Delete(temp);

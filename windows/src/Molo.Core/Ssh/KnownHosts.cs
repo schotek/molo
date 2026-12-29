@@ -142,6 +142,15 @@ public sealed class KnownHosts {
     // name the server with a key of this kind go, so the new one is the only one;
     // lines in other files are never touched.
     public void Trust(string host, int port, string keyType, byte[] key) {
+        // Two connections to a new server at once would each write the file
+        // without the other's line.
+        lock (Writing)
+            TrustNow(host, port, keyType, key);
+    }
+
+    static readonly object Writing = new();
+
+    void TrustNow(string host, int port, string keyType, byte[] key) {
         var file = Files[0];
         var name = NameOf(host, port);
         var kind = Kind(keyType);

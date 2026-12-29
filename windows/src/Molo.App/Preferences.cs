@@ -29,4 +29,16 @@ public sealed class Preferences {
         if (closed) all.Add(name); else all.Remove(name);
         ClosedFolders = all;
     }
+
+    // The same folders, closed or open in the list of tunnels on their own.
+    public HashSet<string> ClosedTunnelFolders {
+        get => [.. Get("closedTunnelFolders", "").Split('\n', StringSplitOptions.RemoveEmptyEntries)];
+        set => settings.Values["closedTunnelFolders"] = string.Join('\n', value);
+    }
+
+    public void CloseTunnelFolder(string name, bool closed) {
+        var all = ClosedTunnelFolders;
+        if (closed) all.Add(name); else all.Remove(name);
+        ClosedTunnelFolders = all;
+    }
 }

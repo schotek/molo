@@ -189,6 +189,98 @@ static class Dialogs {
     }
 }
 
+static class TunnelDialog {
+    // Adds a tunnel, or changes or deletes one.
+    public static async Task<(Dialogs.HostOutcome Outcome, string Id)> Edit(XamlRoot root, HostBook book, string id) {
+        var tunnel = book.TunnelOrNew(id);
+        var isNew = id.Length == 0;
+        TextBox Field(string placeholder, string text) => new() { PlaceholderText = placeholder, Text = text, HorizontalAlignment = HorizontalAlignment.Stretch };
+        TextBox PortField(int port) {
+            var box = Field(T("Port"), port > 0 ? port.ToString() : "");
+            box.Width = 96;
+            box.BeforeTextChanging += (_, e) => e.Cancel = e.NewText.Any(c => !char.IsAsciiDigit(c)) || e.NewText.Length > 5;
+            return box;
+        }
+        TextBlock Caption(string text) => new() { Text = text, Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"], Margin = new Thickness(0, 4, 0, -6) };
+        Grid Row(TextBox address, TextBox port) {
+            var row = new Grid { ColumnSpacing = 12 };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.Children.Add(address);
+            Grid.SetColumn(port, 1);
+            row.Children.Add(port);
+            return row;
+        }
+        var name = Field(T("Name"), tunnel.Label);
+        var hosts = book.Store.Hosts;
+        var host = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch, Header = T("Through the host") };
+        foreach (var h in hosts)
+            host.Items.Add(h.Name);
+        host.SelectedIndex = hosts.FindIndex(h => h.Id == tunnel.Host);
+        var direction = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
+        direction.Items.Add(T("Opens on this computer, leads to the server's side"));
+        direction.Items.Add(T("Opens on the server, leads to this computer's side"));
+        direction.SelectedIndex = tunnel.Remote ? 1 : 0;
+        var unverified = Dialogs.Paragraph(T("Nobody has confirmed which way this one goes. Saving it settles that."));
+        unverified.Foreground = (Brush)Application.Current.Resources["SystemFillColorCautionBrush"];
+        unverified.Visibility = tunnel.Unverified ? Visibility.Visible : Visibility.Collapsed;
+        var bindCaption = Caption("");
+        var bindAddress = Field(T("Address"), tunnel.BindAddress);
+        var bindPort = PortField(tunnel.BindPort);
+        var targetCaption = Caption("");
+        var targetAddress = Field(T("Address"), tunnel.TargetAddress);
+        var targetPort = PortField(tunnel.TargetPort);
+        var browser = new CheckBox { Content = T("Open it in the browser once it is on"), IsChecked = tunnel.Browser };
+        void Directed() {
+            var remote = direction.SelectedIndex == 1;
+            bindCaption.Text = remote ? T("Opens on the server at") : T("Opens on this computer at");
+            targetCaption.Text = remote ? T("Leads to, as seen from this computer") : T("Leads to, as seen from the server");
+            // The other way, there is nothing on this computer to open.
+            browser.Visibility = remote ? Visibility.Collapsed : Visibility.Visible;
+        }
+        direction.SelectionChanged += (_, _) => Directed();
+        Directed();
+        var message = new TextBlock { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed, Foreground = (Brush)Application.Current.Resources["SystemFillColorCriticalBrush"] };
+        var content = new StackPanel { Spacing = 12, Width = 420 };
+        foreach (var e in new UIElement[] { name, host, direction, unverified, bindCaption, Row(bindAddress, bindPort), targetCaption, Row(targetAddress, targetPort), browser, message })
+            content.Children.Add(e);
+        var dialog = new ContentDialog {
+            Title = isNew ? T("New tunnel") : T("Edit tunnel"), Content = new ScrollViewer { Content = content },
+            PrimaryButtonText = T("Save"), CloseButtonText = T("Cancel"), DefaultButton = ContentDialogButton.Primary,
+        };
+        if (!isNew)
+            dialog.SecondaryButtonText = T("Delete");
+        var saved = id;
+        dialog.PrimaryButtonClick += async (d, e) => {
+            var deferral = e.GetDeferral();
+            var fields = new TunnelFields(id, name.Text, host.SelectedIndex < 0 ? "" : hosts[host.SelectedIndex].Id, direction.SelectedIndex == 1,
+                bindAddress.Text, bindPort.Text, targetAddress.Text, targetPort.Text, browser.IsChecked == true);
+            var problem = book.TunnelProblem(fields);
+            if (problem == null) {
+                d.IsPrimaryButtonEnabled = false;
+                try {
+                    saved = await Task.Run(() => book.SaveTunnel(fields));
+                } catch (StoreException error) {
+                    problem = error.Message;
+                }
+                d.IsPrimaryButtonEnabled = true;
+            }
+            if (problem != null) {
+                message.Text = problem;
+                message.Visibility = Visibility.Visible;
+                e.Cancel = true;
+            }
+            deferral.Complete();
+        };
+        dialog.Opened += (_, _) => name.Focus(FocusState.Programmatic);
+        return await Dialogs.Show(dialog, root) switch {
+            ContentDialogResult.Primary => (Dialogs.HostOutcome.Saved, saved),
+            ContentDialogResult.Secondary => (Dialogs.HostOutcome.DeleteRequested, id),
+            _ => (Dialogs.HostOutcome.Cancelled, id),
+        };
+    }
+}
+
 // What only the user can answer while Molo logs in, asked in the window.
 // Called off the UI thread, which waits for the answer.
 sealed class WindowPrompts(Window window) : ILoginPrompts {
