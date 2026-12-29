@@ -36,8 +36,10 @@ Run it again:
 The test sshd runs as the signed-in user, in the desktop session. Every **exec**
 channel then starts a console of its own, which Windows hands to the default terminal:
 with Windows Terminal set as that, each command opens a window that fails with
-0x800700e8. Terminals (pty) and SFTP don't. Use it for those only, and run commands
-against a Linux server, or sshd as the Windows service (which needs admin to set up).
+0x800700e8. SFTP does the same, since sftp-server is started through cmd; only a
+terminal (pty) and a forward (ProxyJump) don't. Use it for logins and host keys, and
+everything with a channel against a Linux server, or sshd as the Windows service
+(which needs admin to set up).
 It is no server for CI.
 
 ## What phase 1 has to take into account

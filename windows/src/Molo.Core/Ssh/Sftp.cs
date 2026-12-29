@@ -1,5 +1,6 @@
 using System.Text;
 using Renci.SshNet.Sftp;
+using static Molo.Text.Tr;
 
 namespace Molo.Ssh;
 
@@ -25,7 +26,7 @@ public sealed class Sftp : IDisposable {
             session.Connect();
         } catch (Exception e) {
             session.Dispose();
-            throw new SftpException("The server has no SFTP: " + e.Message, e);
+            throw new SftpException(T("The server doesn't speak SFTP") + ": " + e.Message, e);
         }
         return new Sftp(session);
     }
@@ -81,7 +82,7 @@ public sealed class Sftp : IDisposable {
     // Fails when the new name is taken, as SFTP's own rename does.
     public void Rename(string from, string to) => Call(() => {
         if (Stat(to) != null)
-            throw new SftpException("That name is taken");
+            throw new SftpException(T("The name is taken"));
         session.RequestRename(from, to);
     });
 

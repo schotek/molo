@@ -1,0 +1,30 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'">
+<link rel="stylesheet" href="xterm.css">
+<style>
+  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
+  #terminal { position: absolute; inset: 8px 4px 4px 10px; }
+  /* xterm.js scrolls with a scroll bar of its own; the browser's one on the
+     viewport moves nothing, so it goes. */
+  .xterm .xterm-viewport { background: transparent !important; scrollbar-width: none; }
+  /* Windows 11's scroll bar: a thin line that widens under the mouse. */
+  .xterm .xterm-scrollable-element > .scrollbar.vertical > .slider {
+    left: 8px !important; width: 3px !important; border-radius: 2px;
+    transition: left 120ms ease, width 120ms ease;
+  }
+  .xterm .xterm-scrollable-element > .scrollbar.vertical:hover > .slider,
+  .xterm .xterm-scrollable-element > .scrollbar.vertical > .slider.active {
+    left: 5px !important; width: 7px !important; border-radius: 4px;
+  }
+</style>
+</head>
+<body>
+<div id="terminal"></div>
+<script src="xterm.js"></script>
+<script src="addon-fit.js"></script>
+<script src="terminal.js"></script>
+</body>
+</html>

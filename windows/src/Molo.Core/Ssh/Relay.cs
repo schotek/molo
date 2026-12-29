@@ -18,6 +18,8 @@ public sealed class Relay : IDisposable {
     public int Port { get; }
     public long Down => Interlocked.Read(ref down);
     public long Up => Interlocked.Read(ref up);
+    // Why the server couldn't be reached, when it couldn't.
+    public Exception? Failure { get; private set; }
 
     public Relay(Func<Task<Stream>> target) {
         listener.Start();
@@ -32,11 +34,24 @@ public sealed class Relay : IDisposable {
     });
 
     async Task Run(Func<Task<Stream>> target) {
-        using var client = await listener.AcceptTcpClientAsync();
+        TcpClient client;
+        try {
+            client = await listener.AcceptTcpClientAsync();
+        } catch (Exception e) when (e is SocketException or ObjectDisposedException) {
+            return;
+        }
+        using var _client = client;
         listener.Stop();
         client.NoDelay = true;
         await using var near = client.GetStream();
-        await using var far = await target();
+        Stream far;
+        try {
+            far = await target();
+        } catch (Exception e) when (e is SocketException or IOException) {
+            Failure = e;
+            return;
+        }
+        await using var _ = far;
         await Task.WhenAny(Pump(near, far, n => Interlocked.Add(ref up, n)), Pump(far, near, n => Interlocked.Add(ref down, n)));
     }
 

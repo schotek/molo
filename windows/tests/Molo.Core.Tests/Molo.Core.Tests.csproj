@@ -18,5 +18,7 @@
   <ItemGroup>
     <Using Include="Xunit" />
     <Content Include="Fixtures\**" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Linux's own catalogs, which Windows uses as they are. -->
+    <Content Include="..\..\..\src\i18n\*.json" Link="Fixtures\i18n\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

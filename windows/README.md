@@ -6,9 +6,29 @@ one login per host carries its terminals, files, statistics and tunnels.
 
 | Folder | What it is |
 | --- | --- |
+| `src/Molo.App` | The WinUI 3 app: the window, terminals (xterm.js in WebView2), dialogs |
 | `src/Molo.Core` | Everything without a window: hosts, passwords, backups, SSH, SFTP |
 | `tests/Molo.Core.Tests` | xUnit; unit tests, and integration tests against real servers |
+| `tools/` | `run-dev.ps1` builds, registers and starts the app; `dev.ps1` drives a Debug build |
 | `spike/` | Phase 0, throwaway: what the port depends on, and its results |
+
+## Molo.App
+
+The side list has the hosts with their folders; typing searches them, accents
+aside. Tabs sit in the title bar and split side by side or top and bottom, as on
+Linux, with the same Ctrl+Shift shortcuts (Ctrl+Shift+H lists them). A terminal
+says how far its connection is, and once it ends, why, with a way to connect
+again or to look at a server's changed key. Logging in asks in the window: a new
+server's key, a password, a key's passphrase, a second factor.
+
+Strings come from Linux's catalogs (`src/i18n`) as they are; `src/Molo.App/i18n`
+adds what only Windows says.
+
+    tools/run-dev.ps1                 # build (Debug, x64), register from bin, start
+    tools/dev.ps1 state               # what the window shows
+    tools/dev.ps1 open <host id>      # also: key, type, screen, dialog, press, fill, click
+
+The development pipe is compiled into Debug builds only.
 
 ## Molo.Core
 
@@ -24,6 +44,10 @@ one login per host carries its terminals, files, statistics and tunnels.
 | `Ssh/SessionPool` | One connection per host, kept a minute after the last user lets go |
 | `Ssh/Relay` | The loopback hop that counts a connection's traffic without admin rights |
 | `Ssh/Sftp` | SFTP on the shared connection, with writes and reads kept in flight |
+| `Ssh/TerminalSession` | One shell on a host's shared connection: output, input, size, how it ended |
+| `Tabs/Workspace` | Tabs and their splits, as fractions of the window; focus by direction |
+| `Store/HostBook` | The side list, search without accents, saving and deleting hosts and folders |
+| `Text/Translator` | Linux's JSON catalogs, with their plural rules |
 
 SFTP needs internals of SSH.NET, made visible with Krafs.Publicizer; the version
 is pinned exactly in `Molo.Core.csproj`, and the tests cover each of them.
@@ -36,5 +60,5 @@ Integration tests are skipped unless their server is given:
 
 | Variable | Server |
 | --- | --- |
-| `MOLO_TEST_SSH=host:port:user:<keys folder>` | Public keys only: `client_ed25519`, and `client_enc` with the passphrase `molo pass`. `spike/tools/test-sshd.sh` starts one on 127.0.0.1:2222. It runs no commands: Windows' sshd started as a user opens a console window for each |
-| `MOLO_TEST_LINUX=host:port:user` | Password logins and commands; the password as the generic credential `Molo-test/linux` (`cmdkey /generic:Molo-test/linux /user:<user> /pass`) |
+| `MOLO_TEST_SSH=host:port:user:<keys folder>` | Logins and host keys only: `client_ed25519`, and `client_enc` with the passphrase `molo pass`. `spike/tools/test-sshd.sh` starts one on 127.0.0.1:2222. No channels: Windows' sshd started as a user opens a console window for each, SFTP's too |
+| `MOLO_TEST_LINUX=host:port:user` | Password logins, terminals, SFTP and ProxyJump; the password as the generic credential `Molo-test/linux` (`cmdkey /generic:Molo-test/linux /user:<user> /pass`). ProxyJump is skipped when the server doesn't forward |

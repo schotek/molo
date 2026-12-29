@@ -5,8 +5,8 @@ namespace Molo.Tests;
 // The servers the integration tests use, from the environment; a test whose
 // server isn't given is skipped, never passed.
 //   MOLO_TEST_SSH    host:port:user:<folder with client_ed25519, client_enc ("molo pass")>
-//                    Public keys only, and no exec: Windows' sshd run as a user
-//                    opens a console window for every command.
+//                    Logins and host keys only, no channels: Windows' sshd run
+//                    as a user opens a console window for each, SFTP's too.
 //   MOLO_TEST_LINUX  host:port:user, the password in Credential Manager as
 //                    generic credential "Molo-test/linux".
 static class Servers {

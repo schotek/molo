@@ -1,6 +1,8 @@
+using System.Net.Sockets;
 using Molo.Secrets;
 using Renci.SshNet;
 using Renci.SshNet.Common;
+using static Molo.Text.Tr;
 
 namespace Molo.Ssh;
 
@@ -15,7 +17,7 @@ public class ConnectException(string message, Exception? inner = null) : Excepti
 // The server shows another key than the one it is known by (or a revoked one).
 // Molo refuses, as ssh does; "Check the key" is where the user can take it on.
 public sealed class HostKeyChangedException(string host, int port, string keyType, byte[] key, IReadOnlyList<KnownKey> known, bool revoked)
-    : ConnectException(revoked ? $"The key of {host} is revoked" : $"{host} shows another key than the one it is known by") {
+    : ConnectException(revoked ? T("The key of %1 is revoked", host) : T("%1 shows another key than the one it is known by", host)) {
     public string Host { get; } = host;
     public int Port { get; } = port;
     public string KeyType { get; } = keyType;
@@ -77,7 +79,7 @@ public sealed class Connector(SshConfig config, Func<KnownHosts> knownHosts, IKe
     Connection Connect(ConnectRequest request, IProgress<ConnectPhase>? progress, CancellationToken cancel) {
         var host = config.Resolve(request.Address, request.Port, request.User);
         if (host.ProxyCommand.Length > 0)
-            throw new ConnectException("ProxyCommand isn't supported on Windows yet; ProxyJump is");
+            throw new ConnectException(T("ProxyCommand isn't supported on Windows yet; ProxyJump is"));
         var chain = new List<IDisposable>();
         try {
             // Through each jump host in turn, each reached through the one before.
@@ -162,11 +164,22 @@ public sealed class Connector(SshConfig config, Func<KnownHosts> knownHosts, IKe
                 throw refused;
             if (cancel.IsCancellationRequested)
                 throw new OperationCanceledException(cancel);
+            if (relay.Failure is SocketException unreachable)
+                throw new ConnectException(unreachable.SocketErrorCode switch {
+                    SocketError.HostNotFound or SocketError.NoData or SocketError.TryAgain => T("%1 can't be found", host.HostName),
+                    SocketError.ConnectionRefused => T("%1 doesn't take SSH connections on port %2", host.HostName, host.Port),
+                    SocketError.TimedOut => T("The server doesn't answer") + ": " + host.HostName,
+                    _ => host.HostName + ": " + unreachable.Message,
+                }, unreachable);
             throw e switch {
                 SshAuthenticationException => new ConnectException(
-                    $"{host.User}@{host.HostName} didn't let Molo in" + (problems.Count > 0 ? ": " + string.Join("; ", problems) : ""), e),
+                    T("%1 didn't let Molo in", host.User + "@" + host.HostName) + (problems.Count > 0 ? ": " + string.Join("; ", problems) : ""), e),
                 SshConnectionException when e.Message.Contains("Key exchange negotiation failed") => new ConnectException($"{host.HostName}: {e.Message}", e),
-                SshOperationTimeoutException => new ConnectException($"{host.HostName} didn't answer in time", e),
+                // The jump host took the forward and closed it: it doesn't forward, or can't reach the host.
+                SshConnectionException when through != null && e.Message.Contains("identification string") =>
+                    new ConnectException(T("The jump host didn't open the way to %1. Does it allow TCP forwarding, and can it reach the host?", host.HostName), e),
+                SshOperationTimeoutException => new ConnectException(T("The server doesn't answer") + ": " + host.HostName, e),
+                System.Net.Sockets.SocketException s => new ConnectException(host.HostName + ": " + s.Message, e),
                 _ => new ConnectException($"{host.HostName}: {e.Message}", e),
             };
         }

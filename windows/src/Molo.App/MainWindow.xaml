@@ -1,0 +1,94 @@
+<Window x:Class="Molo.App.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:Molo.App"
+    Title="Molo">
+  <Window.SystemBackdrop>
+    <MicaBackdrop />
+  </Window.SystemBackdrop>
+  <Grid x:Name="Root">
+    <Grid.Resources>
+      <DataTemplate x:Key="HostTemplate" x:DataType="local:RowItem">
+        <Grid Padding="{x:Bind Indent}" ColumnSpacing="8">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="Auto" />
+          </Grid.ColumnDefinitions>
+          <StackPanel VerticalAlignment="Center" Padding="0,5">
+            <TextBlock Text="{x:Bind Name}" TextTrimming="CharacterEllipsis" />
+            <TextBlock Text="{x:Bind Detail}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+          </StackPanel>
+          <Ellipse Grid.Column="1" Width="8" Height="8" VerticalAlignment="Center" Fill="{ThemeResource SystemFillColorSuccessBrush}" Visibility="{x:Bind LiveVisibility, Mode=OneWay}" />
+        </Grid>
+      </DataTemplate>
+      <DataTemplate x:Key="FolderTemplate" x:DataType="local:RowItem">
+        <StackPanel Orientation="Horizontal" Spacing="8" Padding="0,8">
+          <FontIcon Glyph="{x:Bind Chevron}" FontSize="10" />
+          <FontIcon Glyph="&#xE8B7;" FontSize="14" />
+          <TextBlock Text="{x:Bind Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+          <TextBlock Text="{x:Bind Count}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+        </StackPanel>
+      </DataTemplate>
+      <local:RowTemplates x:Key="RowTemplates" Host="{StaticResource HostTemplate}" Folder="{StaticResource FolderTemplate}" />
+    </Grid.Resources>
+    <Grid.ColumnDefinitions>
+      <ColumnDefinition x:Name="SideColumn" Width="280" />
+      <ColumnDefinition Width="*" />
+    </Grid.ColumnDefinitions>
+    <Grid.RowDefinitions>
+      <RowDefinition Height="44" />
+      <RowDefinition Height="*" />
+    </Grid.RowDefinitions>
+
+    <!-- The window is dragged by its title row; the tabs in it take clicks. -->
+    <Grid x:Name="TitleBar" Grid.ColumnSpan="2" Background="Transparent" />
+    <StackPanel Orientation="Horizontal" Spacing="10" Padding="16,0" VerticalAlignment="Center" IsHitTestVisible="False">
+      <Image Source="ms-appx:///Assets/Square44x44Logo.targetsize-16.png" Width="16" Height="16" />
+      <TextBlock x:Name="TitleText" Text="Molo" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" />
+    </StackPanel>
+    <TabView x:Name="Tabs" Grid.Column="1" Height="40" VerticalAlignment="Bottom" IsAddTabButtonVisible="False"
+             TabWidthMode="SizeToContent" CanReorderTabs="False" CanDragTabs="False" AllowDropTabs="False">
+      <TabView.TabStripFooter>
+        <Grid x:Name="TabFooter" MinWidth="150" Background="Transparent" />
+      </TabView.TabStripFooter>
+    </TabView>
+
+    <Grid Grid.Row="1" Padding="8,4,6,8" RowSpacing="8">
+      <Grid.RowDefinitions>
+        <RowDefinition Height="Auto" />
+        <RowDefinition Height="*" />
+        <RowDefinition Height="Auto" />
+      </Grid.RowDefinitions>
+      <TextBox x:Name="Search" Margin="4,0" />
+      <ListView x:Name="HostList" Grid.Row="1" SelectionMode="Single" IsItemClickEnabled="True"
+                ItemTemplateSelector="{StaticResource RowTemplates}" />
+      <TextBlock x:Name="ListHint" Grid.Row="1" Margin="12" TextWrapping="Wrap" Visibility="Collapsed"
+                 Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+      <Grid Grid.Row="2" ColumnSpacing="4" Margin="4,0">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="*" />
+          <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
+        <Button x:Name="AddButton" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left">
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <FontIcon Glyph="&#xE710;" FontSize="14" />
+            <TextBlock x:Name="AddText" />
+          </StackPanel>
+        </Button>
+        <Button x:Name="HelpButton" Grid.Column="1">
+          <FontIcon Glyph="&#xE765;" FontSize="14" />
+        </Button>
+      </Grid>
+    </Grid>
+    <local:Sizer x:Name="SideSizer" Grid.Row="1" Width="6" HorizontalAlignment="Right" />
+
+    <Grid x:Name="PaneHost" Grid.Row="1" Grid.Column="1" CornerRadius="8,0,0,0" BorderThickness="1,1,0,0"
+          Background="{ThemeResource LayerFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+      <StackPanel x:Name="Empty" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="8" MaxWidth="420">
+        <Image Source="ms-appx:///Assets/Square44x44Logo.targetsize-96.png" Width="72" Height="72" Opacity="0.85" />
+        <TextBlock x:Name="EmptyText" TextAlignment="Center" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+      </StackPanel>
+      <Canvas x:Name="PaneCanvas" />
+    </Grid>
+  </Grid>
+</Window>

@@ -1,0 +1,626 @@
+using System.Collections.ObjectModel;
+using Microsoft.UI.Input;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Input;
+using Molo.Store;
+using Molo.Tabs;
+using Windows.Foundation;
+using Windows.Graphics;
+using Windows.System;
+using Windows.UI.Core;
+using static Molo.Text.Tr;
+
+namespace Molo.App;
+
+public sealed partial class MainWindow : Window {
+    readonly Workspace workspace = new();
+    readonly Dictionary<int, TerminalPane> panes = [];
+    readonly List<Sizer> dividers = [];
+    readonly ObservableCollection<RowItem> rows = [];
+    readonly FileSystemWatcher watcher;
+    readonly DispatcherTimer reloadSoon = new() { Interval = TimeSpan.FromMilliseconds(80) };
+    int focusedBefore;
+    bool syncingTabs, leaving;
+    double sideWidthAtDrag;
+
+    static App Molo => App.Current!;
+    HostBook Hosts => Molo.Hosts;
+
+    public MainWindow() {
+        InitializeComponent();
+        ExtendsContentIntoTitleBar = true;
+        SetTitleBar(TitleBar);
+        AppWindow.TitleBar.PreferredHeightOption = Microsoft.UI.Windowing.TitleBarHeightOption.Tall;
+        AppWindow.Resize(new SizeInt32(1200, 760));
+        AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "molo.ico"));
+        AppWindow.Closing += OnClosing;
+
+        Search.PlaceholderText = T("Search hosts") + "  (Ctrl+Shift+F)";
+        AddText.Text = T("New host");
+        ToolTipService.SetToolTip(AddButton, T("New host") + " (Ctrl+Shift+N)");
+        ToolTipService.SetToolTip(HelpButton, T("Keyboard shortcuts") + " (Ctrl+Shift+H)");
+        EmptyText.Text = T("Pick a host on the left to connect to it, or add one with Ctrl+Shift+N.");
+        SideColumn.Width = new GridLength(Molo.Preferences.SideWidth);
+
+        HostList.ItemsSource = rows;
+        HostList.ItemClick += (_, e) => Activate((RowItem)e.ClickedItem);
+        HostList.KeyDown += OnListKey;
+        HostList.RightTapped += OnListMenu;
+        Search.TextChanged += (_, _) => FillList();
+        Search.KeyDown += OnSearchKey;
+        AddButton.Click += (_, _) => _ = EditHost("");
+        HelpButton.Click += (_, _) => _ = ShowHelp();
+        Root.PreviewKeyDown += OnKey;
+
+        SideSizer.Dragged += by => {
+            var width = Math.Clamp(sideWidthAtDrag + by, Preferences.LeastSideWidth, Math.Max(Preferences.LeastSideWidth, Root.ActualWidth - 340));
+            SideColumn.Width = new GridLength(width);
+        };
+        SideSizer.PointerPressed += (_, _) => sideWidthAtDrag = SideColumn.ActualWidth;
+        SideSizer.Done += () => Molo.Preferences.SideWidth = SideColumn.ActualWidth;
+        SideSizer.Reset += () => {
+            SideColumn.Width = new GridLength(Preferences.UsualSideWidth);
+            Molo.Preferences.SideWidth = Preferences.UsualSideWidth;
+        };
+
+        Tabs.SelectionChanged += (_, _) => {
+            if (!syncingTabs && Tabs.SelectedIndex >= 0) {
+                workspace.CurrentTab = Tabs.SelectedIndex;
+                FocusPane();
+            }
+        };
+        Tabs.TabCloseRequested += (sender, e) => _ = CloseTab(Tabs.TabItems.IndexOf(e.Tab));
+        Tabs.SizeChanged += (_, _) => UpdateDragRegion();
+        TabFooter.SizeChanged += (_, _) => UpdateDragRegion();
+        PaneCanvas.SizeChanged += (_, _) => Layout();
+        workspace.Changed += Sync;
+
+        // An import in a terminal, or another Molo's change, shows up here.
+        watcher = new FileSystemWatcher(Hosts.Directory, "hosts.json") { NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.Size };
+        // A lambda: a WinRT method handed over as the delegate doesn't marshal.
+        void Soon() => DispatcherQueue.TryEnqueue(() => reloadSoon.Start());
+        watcher.Changed += (_, _) => Soon();
+        watcher.Created += (_, _) => Soon();
+        watcher.Renamed += (_, _) => Soon();
+        watcher.EnableRaisingEvents = true;
+        reloadSoon.Tick += (_, _) => {
+            reloadSoon.Stop();
+            Hosts.Reload();
+            FillList();
+            Sync();
+        };
+
+        FillList();
+        Sync();
+        Root.Loaded += (_, _) => Search.Focus(FocusState.Programmatic);
+    }
+
+    // ---- The side list ----
+
+    void FillList() {
+        var selected = (HostList.SelectedItem as RowItem)?.Id;
+        var live = workspace.LiveHosts;
+        rows.Clear();
+        foreach (var row in Hosts.Rows(Search.Text, Molo.Preferences.ClosedFolders))
+            rows.Add(new RowItem(row) { Live = live.ContainsKey(row.Id) });
+        if (selected != null)
+            HostList.SelectedItem = rows.FirstOrDefault(r => r.Id == selected && !r.IsFolder);
+        ListHint.Text = Hosts.Error != null ? T("The hosts can't be read: %1", Hosts.Error)
+            : Hosts.Store.Hosts.Count == 0 ? T("No hosts yet. Add one with the button below.")
+            : rows.Count == 0 ? T("Nothing matches") : "";
+        ListHint.Visibility = ListHint.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    // Nothing is picked until the arrows go for a row; what is typed picks its first match.
+    RowItem? Picked => HostList.SelectedItem as RowItem is { IsFolder: false } r ? r
+        : Search.Text.Length > 0 ? rows.FirstOrDefault(r => !r.IsFolder) : null;
+
+    void Activate(RowItem row) {
+        if (row.IsFolder) {
+            // While searching all of them are open.
+            if (Search.Text.Length == 0) {
+                Molo.Preferences.CloseFolder(row.Name, !row.Row.Closed);
+                FillList();
+                HostList.SelectedItem = rows.FirstOrDefault(r => r.IsFolder && r.Name == row.Name);
+            }
+            return;
+        }
+        Show(row.Id, row.Name);
+    }
+
+    void OnSearchKey(object sender, KeyRoutedEventArgs e) {
+        switch (e.Key) {
+        case VirtualKey.Down:
+        case VirtualKey.Up:
+            if (rows.Count == 0) break;
+            HostList.SelectedIndex = e.Key == VirtualKey.Down ? 0 : rows.Count - 1;
+            (HostList.ContainerFromIndex(HostList.SelectedIndex) as ListViewItem)?.Focus(FocusState.Keyboard);
+            e.Handled = true;
+            break;
+        case VirtualKey.Escape:
+            if (Search.Text.Length > 0) Search.Text = ""; else FocusPane();
+            e.Handled = true;
+            break;
+        case VirtualKey.Enter:
+            if (Picked is { } host) Show(host.Id, host.Name);
+            e.Handled = true;
+            break;
+        }
+    }
+
+    void OnListKey(object sender, KeyRoutedEventArgs e) {
+        if (e.Key == VirtualKey.Enter && HostList.SelectedItem is RowItem row) {
+            Activate(row);
+            e.Handled = true;
+        } else if (e.Key == VirtualKey.Escape) {
+            Search.Focus(FocusState.Keyboard);
+            e.Handled = true;
+        }
+    }
+
+    void OnListMenu(object sender, RightTappedRoutedEventArgs e) {
+        if ((e.OriginalSource as FrameworkElement)?.DataContext is not RowItem row)
+            return;
+        e.Handled = true;
+        var menu = new MenuFlyout();
+        MenuFlyoutItem Item(string text, Action act, string? keys = null) {
+            var item = new MenuFlyoutItem { Text = text, KeyboardAcceleratorTextOverride = keys ?? "" };
+            item.Click += (_, _) => act();
+            return item;
+        }
+        if (row.IsFolder) {
+            menu.Items.Add(Item(T("Rename…"), () => _ = RenameFolder(row.Name)));
+        } else {
+            menu.Items.Add(Item(T("Connect"), () => Show(row.Id, row.Name)));
+            menu.Items.Add(Item(T("New tab"), () => { workspace.OpenTab(row.Id, row.Name); }));
+            if (workspace.FocusedPane != 0) {
+                menu.Items.Add(Item(T("Split side by side"), () => workspace.Split(row.Id, row.Name, true)));
+                menu.Items.Add(Item(T("Split top and bottom"), () => workspace.Split(row.Id, row.Name, false)));
+            }
+            menu.Items.Add(new MenuFlyoutSeparator());
+            menu.Items.Add(Item(T("Edit host"), () => _ = EditHost(row.Id), "Ctrl+Shift+E"));
+            var move = new MenuFlyoutSubItem { Text = T("Move to folder") };
+            foreach (var folder in Hosts.Folders.Where(f => f != row.Row.Folder))
+                move.Items.Add(Item(folder, () => Change(() => Hosts.MoveHost(row.Id, folder))));
+            if (move.Items.Count > 0)
+                move.Items.Add(new MenuFlyoutSeparator());
+            move.Items.Add(Item(T("New folder…"), () => _ = NewFolder(row.Id)));
+            if (row.Row.Folder.Length > 0)
+                move.Items.Add(Item(T("Take out of the folder"), () => Change(() => Hosts.MoveHost(row.Id, ""))));
+            menu.Items.Add(move);
+            menu.Items.Add(Item(T("Delete"), () => _ = RemoveHost(row.Id)));
+        }
+        menu.ShowAt((UIElement)e.OriginalSource, e.GetPosition((UIElement)e.OriginalSource));
+    }
+
+    async void Change(Action change) {
+        try {
+            await Task.Run(change);
+        } catch (StoreException e) {
+            await Dialogs.Tell(Root.XamlRoot, e.Message);
+        }
+        FillList();
+        Sync();
+    }
+
+    async Task NewFolder(string id) {
+        if (await Dialogs.AskName(Root.XamlRoot, T("New folder"), "", T("Create")) is { } name)
+            Change(() => Hosts.MoveHost(id, name));
+    }
+
+    async Task RenameFolder(string folder) {
+        if (await Dialogs.AskName(Root.XamlRoot, T("Rename folder"), folder, T("Rename")) is not { } name || name == folder)
+            return;
+        var other = Hosts.Folders.FirstOrDefault(f => f != folder && string.Equals(f, name, StringComparison.OrdinalIgnoreCase));
+        if (other != null && !await Dialogs.Ask(Root.XamlRoot, T("There already is a folder %1. Put the hosts of both together?", other), T("Put together")))
+            return;
+        var closed = Molo.Preferences.ClosedFolders.Contains(folder);
+        Molo.Preferences.CloseFolder(folder, false);
+        if (closed)
+            Molo.Preferences.CloseFolder(name, true);
+        Change(() => Hosts.RenameFolder(folder, name));
+    }
+
+    async Task EditHost(string id) {
+        if (Dialogs.Open > 0)
+            return;
+        var (outcome, saved) = await Dialogs.EditHost(Root.XamlRoot, Hosts, id);
+        if (outcome == Dialogs.HostOutcome.DeleteRequested)
+            await RemoveHost(id);
+        else if (outcome == Dialogs.HostOutcome.Saved) {
+            FillList();
+            Sync();
+            if (rows.FirstOrDefault(r => r.Id == saved) is { } row)
+                HostList.ScrollIntoView(row);
+        }
+    }
+
+    async Task RemoveHost(string id) {
+        var info = Hosts.Info(id);
+        var question = info.Tunnels > 0
+            ? N("Delete %1 and its %Ln tunnels? This can't be undone.", info.Tunnels, info.Host.Name)
+            : T("Delete %1? This can't be undone.", info.Host.Name);
+        if (await Dialogs.Ask(Root.XamlRoot, question, T("Delete")))
+            Change(() => Hosts.RemoveHost(id));
+    }
+
+    // ---- Tabs and panes ----
+
+    void Show(string id, string name) {
+        var before = workspace.FocusedPane;
+        workspace.Show(id, name);
+        // Already in front, so nothing changed to move the keyboard there.
+        if (workspace.FocusedPane == before)
+            FocusPane();
+    }
+
+    TerminalPane? Focused => panes.GetValueOrDefault(workspace.FocusedPane);
+
+    public void FocusPane() {
+        if (Focused is { } pane)
+            pane.TakeFocus();
+        else
+            Search.Focus(FocusState.Programmatic);
+    }
+
+    void Sync() {
+        var placed = workspace.Panes;
+        foreach (var p in placed.Where(p => !panes.ContainsKey(p.Id))) {
+            var pane = new TerminalPane(p.Id, p.Host, Hosts.NameOf(p.Host, p.Name));
+            pane.Entered += t => workspace.FocusPane(t.PaneId);
+            pane.LiveChanged += t => {
+                workspace.SetLive(t.PaneId, t.Live);
+                MarkLive();
+            };
+            pane.CloseRequested += t => _ = ClosePane(t);
+            pane.CheckKeyRequested += t => _ = CheckKey(t);
+            pane.ShortcutPressed += (_, key) => Do(key);
+            pane.MenuRequested += ShowTerminalMenu;
+            panes[p.Id] = pane;
+            PaneCanvas.Children.Add(pane);
+        }
+        foreach (var id in panes.Keys.Where(id => placed.All(p => p.Id != id)).ToList()) {
+            panes[id].Close();
+            PaneCanvas.Children.Remove(panes[id]);
+            panes.Remove(id);
+        }
+        Layout();
+
+        syncingTabs = true;
+        var tabs = workspace.Tabs;
+        while (Tabs.TabItems.Count > tabs.Count)
+            Tabs.TabItems.RemoveAt(Tabs.TabItems.Count - 1);
+        while (Tabs.TabItems.Count < tabs.Count)
+            Tabs.TabItems.Add(new TabViewItem { IconSource = new FontIconSource { Glyph = "\xE756" } });
+        for (var i = 0; i < tabs.Count; i++) {
+            var item = (TabViewItem)Tabs.TabItems[i];
+            var name = Hosts.NameOf(tabs[i].Host, tabs[i].Name);
+            if (!Equals(item.Header, name))
+                item.Header = name;
+            item.Opacity = tabs[i].Live ? 1 : 0.6;
+        }
+        Tabs.SelectedIndex = workspace.CurrentTab;
+        syncingTabs = false;
+
+        var focused = workspace.FocusedPane;
+        Title = focused != 0 ? Hosts.NameOf(workspace.FocusedHost, workspace.FocusedName) + " – Molo" : "Molo";
+        TitleText.Text = Title;
+        Empty.Visibility = placed.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        MarkLive();
+        if (focused != focusedBefore) {
+            focusedBefore = focused;
+            // The last terminal is gone, and the keyboard with it.
+            if (focused == 0 && Dialogs.Open == 0)
+                Search.Focus(FocusState.Programmatic);
+            else
+                FocusPane();
+        }
+        DispatcherQueue.TryEnqueue(UpdateDragRegion);
+    }
+
+    void MarkLive() {
+        var live = workspace.LiveHosts;
+        foreach (var row in rows)
+            row.Live = live.ContainsKey(row.Id);
+    }
+
+    void Layout() {
+        double width = PaneCanvas.ActualWidth, height = PaneCanvas.ActualHeight;
+        foreach (var p in workspace.Panes) {
+            var pane = panes[p.Id];
+            pane.Visibility = p.Shown ? Visibility.Visible : Visibility.Collapsed;
+            pane.SetFocused(p.Focused, !p.Alone);
+            if (!p.Shown)
+                continue;
+            double x = Math.Round(p.Area.X * width), y = Math.Round(p.Area.Y * height);
+            Canvas.SetLeft(pane, x);
+            Canvas.SetTop(pane, y);
+            pane.Width = Math.Max(0, Math.Round(p.Area.Right * width) - x);
+            pane.Height = Math.Max(0, Math.Round(p.Area.Bottom * height) - y);
+        }
+        foreach (var d in dividers)
+            PaneCanvas.Children.Remove(d);
+        dividers.Clear();
+        foreach (var d in workspace.Dividers) {
+            var sizer = new Sizer { Vertical = !d.SideBySide, ShowsLine = true };
+            var a = d.Area;
+            if (d.SideBySide) {
+                sizer.Width = 8;
+                sizer.Height = a.Height * height;
+                Canvas.SetLeft(sizer, (a.X + a.Width * d.Ratio) * width - 4);
+                Canvas.SetTop(sizer, a.Y * height);
+            } else {
+                sizer.Height = 8;
+                sizer.Width = a.Width * width;
+                Canvas.SetLeft(sizer, a.X * width);
+                Canvas.SetTop(sizer, (a.Y + a.Height * d.Ratio) * height - 4);
+            }
+            var ratio = d.Ratio;
+            sizer.Dragged += by => {
+                var size = d.SideBySide ? a.Width * width : a.Height * height;
+                if (size > 0)
+                    workspace.SetRatio(d.Id, ratio + by / size);
+            };
+            sizer.Reset += () => workspace.SetRatio(d.Id, 0.5);
+            dividers.Add(sizer);
+            PaneCanvas.Children.Add(sizer);
+        }
+    }
+
+    // Clicks on the tabs reach them; the rest of the title row drags the window.
+    void UpdateDragRegion() {
+        if (Root.XamlRoot == null || Tabs.ActualWidth <= 0)
+            return;
+        var scale = Root.XamlRoot.RasterizationScale;
+        var tabs = Tabs.TransformToVisual(null).TransformBounds(new Rect(0, 0, Tabs.ActualWidth, Tabs.ActualHeight));
+        var footer = TabFooter.TransformToVisual(null).TransformPoint(new Point(0, 0));
+        var width = Math.Max(0, footer.X - tabs.X);
+        var source = InputNonClientPointerSource.GetForWindowId(AppWindow.Id);
+        source.SetRegionRects(NonClientRegionKind.Passthrough, [
+            new RectInt32((int)(tabs.X * scale), (int)(tabs.Y * scale), (int)(width * scale), (int)(tabs.Height * scale)),
+        ]);
+    }
+
+    // Runs the action, after asking when it would cut live connections.
+    async Task<bool> HangUpThen(int live, string name, Action action) {
+        if (live == 0
+            || (live == 1 && await Dialogs.Ask(Root.XamlRoot, T("Disconnect from %1? Whatever is running in the terminal ends.", name), T("Disconnect")))
+            || (live > 1 && await Dialogs.Ask(Root.XamlRoot, N("Close %Ln live terminals? Whatever is running in them ends.", live), T("Disconnect")))) {
+            action();
+            return true;
+        }
+        return false;
+    }
+
+    async Task ClosePane(TerminalPane pane) =>
+        await HangUpThen(pane.Live ? 1 : 0, Hosts.NameOf(pane.HostId, pane.HostName), () => workspace.ClosePane(pane.PaneId));
+
+    async Task CloseTab(int index) {
+        if (index < 0 || index >= workspace.Tabs.Count)
+            return;
+        var tab = workspace.Tabs[index];
+        await HangUpThen(workspace.LiveIn(index), Hosts.NameOf(tab.Host, tab.Name), () => workspace.CloseTab(index));
+    }
+
+    async void OnClosing(Microsoft.UI.Windowing.AppWindow sender, Microsoft.UI.Windowing.AppWindowClosingEventArgs e) {
+        if (leaving || workspace.LiveCount == 0) {
+            Shutdown();
+            return;
+        }
+        e.Cancel = true;
+        var first = workspace.LiveHosts.FirstOrDefault();
+        if (await HangUpThen(workspace.LiveCount, Hosts.NameOf(first.Key ?? "", first.Value ?? ""), () => leaving = true))
+            Close();
+    }
+
+    void Shutdown() {
+        foreach (var pane in panes.Values)
+            pane.Close();
+        watcher.Dispose();
+        Molo.Sessions.Dispose();
+    }
+
+    async Task CheckKey(TerminalPane pane) {
+        if (pane.KeyChanged is not { } key)
+            return;
+        if (!await Dialogs.ChangedKey(Root.XamlRoot, key, Hosts.NameOf(pane.HostId, pane.HostName)))
+            return;
+        try {
+            Molo.KnownHosts().Trust(key.Host, key.Port, key.KeyType, key.Key);
+        } catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
+            await Dialogs.Tell(Root.XamlRoot, e.Message);
+            return;
+        }
+        foreach (var other in panes.Values.Where(p => p.HostId == pane.HostId && p.KeyChanged != null).ToList())
+            other.Reconnect();
+    }
+
+    void ShowTerminalMenu(TerminalPane pane, Point at, bool selection) {
+        workspace.FocusPane(pane.PaneId);
+        var menu = new MenuFlyout();
+        void Add(string text, string keys, Action act, bool enabled = true) {
+            var item = new MenuFlyoutItem { Text = text, KeyboardAcceleratorTextOverride = keys, IsEnabled = enabled };
+            item.Click += (_, _) => act();
+            menu.Items.Add(item);
+        }
+        var info = Hosts.Info(pane.HostId);
+        Add(T("Copy the selected text"), "Ctrl+Shift+C", () => _ = pane.Copy(), selection);
+        Add(T("Paste"), "Ctrl+Shift+V", () => _ = pane.Paste(), pane.Live);
+        Add(T("Type the stored password"), "Ctrl+Shift+K", () => _ = TypePassword(pane), pane.Live && info.HasPassword);
+        menu.Items.Add(new MenuFlyoutSeparator());
+        Add(T("Split side by side"), "Ctrl+Shift+D", () => Do("Ctrl+Shift+D"));
+        Add(T("Split top and bottom"), "Ctrl+Shift+S", () => Do("Ctrl+Shift+S"));
+        menu.Items.Add(new MenuFlyoutSeparator());
+        Add(T("Bigger text"), "Ctrl++", () => Do("Ctrl++"));
+        Add(T("Smaller text"), "Ctrl+-", () => Do("Ctrl+-"));
+        menu.Items.Add(new MenuFlyoutSeparator());
+        Add(T("Close"), "Ctrl+Shift+W", () => _ = ClosePane(pane));
+        menu.ShowAt(pane, new Point(at.X, at.Y + 2));
+    }
+
+    async Task TypePassword(TerminalPane pane) {
+        try {
+            var id = pane.HostId;
+            var password = await Task.Run(() => Hosts.PasswordToType(id));
+            pane.Type(password);
+        } catch (StoreException e) {
+            await Dialogs.Tell(Root.XamlRoot, e.Message);
+        }
+    }
+
+    void SetFontSize(double size) {
+        Molo.Preferences.FontSize = size;
+        foreach (var pane in panes.Values)
+            pane.SetFontSize(Molo.Preferences.FontSize);
+    }
+
+    // ---- The keyboard ----
+
+    static bool Down(VirtualKey key) => InputKeyboardSource.GetKeyStateForCurrentThread(key).HasFlag(CoreVirtualKeyStates.Down);
+
+    // Outside a terminal; inside one, its page sends the same names.
+    void OnKey(object sender, KeyRoutedEventArgs e) {
+        bool ctrl = Down(VirtualKey.Control), shift = Down(VirtualKey.Shift), alt = Down(VirtualKey.Menu);
+        if (!ctrl || alt)
+            return;
+        var k = e.Key;
+        string? name = k switch {
+            VirtualKey.Tab => shift ? "Ctrl+Shift+Tab" : "Ctrl+Tab",
+            >= VirtualKey.A and <= VirtualKey.Z when shift => "Ctrl+Shift+" + (char)k,
+            VirtualKey.Left or VirtualKey.Right or VirtualKey.Up or VirtualKey.Down when shift => "Ctrl+Shift+" + k,
+            VirtualKey.Add or (VirtualKey)187 => "Ctrl++",
+            VirtualKey.Subtract or (VirtualKey)189 => "Ctrl+-",
+            VirtualKey.Number0 or VirtualKey.NumberPad0 when !shift => "Ctrl+0",
+            _ => null,
+        };
+        // A text field keeps its own Ctrl+Shift+arrows, for selecting words.
+        if (name != null && name.Contains("Shift+") && k is VirtualKey.Left or VirtualKey.Right && FocusManager.GetFocusedElement(Root.XamlRoot) is TextBox)
+            return;
+        if (name != null && Do(name))
+            e.Handled = true;
+    }
+
+    public bool Do(string key) {
+        if (Dialogs.Open > 0)
+            return false;
+        var pane = Focused;
+        var host = workspace.FocusedHost;
+        var hostName = Hosts.NameOf(host, workspace.FocusedName);
+        var known = Hosts.Store.Host(host) != null;
+        switch (key) {
+        case "Ctrl+Shift+F":
+            Search.Focus(FocusState.Keyboard);
+            Search.SelectAll();
+            return true;
+        case "Ctrl+Shift+N":
+            _ = EditHost("");
+            return true;
+        case "Ctrl+Shift+E":
+            if (HostList.FocusState != FocusState.Unfocused || Search.FocusState != FocusState.Unfocused ? Picked is { } p && Go(() => _ = EditHost(p.Id)) : known && Go(() => _ = EditHost(host)))
+                return true;
+            return false;
+        case "Ctrl+Shift+H":
+            _ = ShowHelp();
+            return true;
+        case "Ctrl+Shift+Q":
+            Close();
+            return true;
+        case "Ctrl+Tab":
+            workspace.StepTab(1);
+            return true;
+        case "Ctrl+Shift+Tab":
+            workspace.StepTab(-1);
+            return true;
+        case "Ctrl++":
+            SetFontSize(Molo.Preferences.FontSize + 1);
+            return true;
+        case "Ctrl+-":
+            SetFontSize(Molo.Preferences.FontSize - 1);
+            return true;
+        case "Ctrl+0":
+            SetFontSize(Preferences.UsualFontSize);
+            return true;
+        }
+        if (pane == null)
+            return false;
+        switch (key) {
+        case "Ctrl+Shift+T": if (known) workspace.OpenTab(host, hostName); return true;
+        case "Ctrl+Shift+D": if (known) workspace.Split(host, hostName, true); return true;
+        case "Ctrl+Shift+S": if (known) workspace.Split(host, hostName, false); return true;
+        case "Ctrl+Shift+Left": workspace.MoveFocus(Direction.Left); return true;
+        case "Ctrl+Shift+Right": workspace.MoveFocus(Direction.Right); return true;
+        case "Ctrl+Shift+Up": workspace.MoveFocus(Direction.Up); return true;
+        case "Ctrl+Shift+Down": workspace.MoveFocus(Direction.Down); return true;
+        case "Ctrl+Shift+C": _ = pane.Copy(); return true;
+        case "Ctrl+Shift+V": _ = pane.Paste(); return true;
+        case "Ctrl+Shift+K": if (pane.Live) _ = TypePassword(pane); return true;
+        case "Ctrl+Shift+R": pane.Reconnect(); return true;
+        case "Ctrl+Shift+W": _ = ClosePane(pane); return true;
+        }
+        return false;
+    }
+
+    static bool Go(Action act) {
+        act();
+        return true;
+    }
+
+    async Task ShowHelp() {
+        if (Dialogs.Open > 0)
+            return;
+        var table = new Grid { ColumnSpacing = 24, RowSpacing = 6 };
+        table.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        table.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        (string Keys, string What)[] all = [
+            ("Ctrl+Shift+F", T("Search hosts")),
+            ("Ctrl+Shift+N", T("New host")),
+            ("Ctrl+Shift+E", T("Edit host")),
+            ("Ctrl+Shift+T", T("New tab")),
+            ("Ctrl+Shift+D", T("Split side by side")),
+            ("Ctrl+Shift+S", T("Split top and bottom")),
+            ("Ctrl+Shift+" + T("arrows"), T("Move between terminals")),
+            ("Ctrl+Tab", T("Next tab")),
+            ("Ctrl+Shift+C / V", T("Copy and paste")),
+            ("Ctrl+Shift+K", T("Type the stored password")),
+            ("Ctrl+Shift+R", T("Connect again")),
+            ("Ctrl+Shift+W", T("Close the terminal")),
+            ("Ctrl++ / Ctrl+- / Ctrl+0", T("Text size")),
+            ("Ctrl+Shift+Q", T("Quit")),
+        ];
+        for (var i = 0; i < all.Length; i++) {
+            table.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            var keys = Dialogs.Mono(all[i].Keys);
+            Grid.SetRow(keys, i);
+            var what = new TextBlock { Text = all[i].What, TextWrapping = TextWrapping.Wrap };
+            Grid.SetRow(what, i);
+            Grid.SetColumn(what, 1);
+            table.Children.Add(keys);
+            table.Children.Add(what);
+        }
+        await Dialogs.Show(new ContentDialog { Title = T("Keyboard shortcuts"), Content = new ScrollViewer { Content = table }, CloseButtonText = T("Close") }, Root.XamlRoot);
+    }
+
+    // ---- For the development pipe ----
+
+    public object State() => new {
+        tabs = workspace.Tabs.Select(t => new { t.Host, name = Hosts.NameOf(t.Host, t.Name), t.Live }),
+        current = workspace.CurrentTab,
+        panes = workspace.Panes.Select(p => new { p.Id, p.Host, p.Shown, p.Focused, p.Live, area = $"{p.Area.X:0.##} {p.Area.Y:0.##} {p.Area.Width:0.##} {p.Area.Height:0.##}" }),
+        rows = rows.Select(r => (r.IsFolder ? "[" + r.Name + "]" : r.Name) + (r.Live ? " *" : "")),
+        dialogs = Dialogs.Open,
+    };
+
+    public bool OpenByName(string name) {
+        var host = Hosts.Store.Hosts.FirstOrDefault(h => h.Name == name || h.Id == name);
+        if (host == null)
+            return false;
+        Show(host.Id, host.Name);
+        return true;
+    }
+
+    public Task<string> Screen() => Focused?.Screen() ?? Task.FromResult("");
+    public Task<string> Eval(string script) => Focused?.Eval(script) ?? Task.FromResult("");
+    public void Type(string text) => Focused?.Type(text);
+}
