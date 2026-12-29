@@ -55,9 +55,16 @@ static class Dialogs {
     public static async Task Tell(XamlRoot root, string text) =>
         await Show(new ContentDialog { Content = Paragraph(text), CloseButtonText = T("OK"), DefaultButton = ContentDialogButton.Close }, root);
 
-    public static async Task<string?> AskName(XamlRoot root, string title, string name, string button) {
+    // A file's name comes picked without its extension, as Explorer has it.
+    public static async Task<string?> AskName(XamlRoot root, string title, string name, string button, bool file = false) {
         var box = new TextBox { Text = name, MinWidth = 320 };
-        box.SelectAll();
+        var dot = file ? name.LastIndexOf('.') : -1;
+        box.Loaded += (_, _) => {
+            if (dot > 0)
+                box.Select(0, dot);
+            else
+                box.SelectAll();
+        };
         var dialog = new ContentDialog {
             Title = title, Content = box, PrimaryButtonText = button, CloseButtonText = T("Cancel"), DefaultButton = ContentDialogButton.Primary,
         };

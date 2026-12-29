@@ -16,7 +16,7 @@ namespace Molo.App;
 
 public sealed partial class MainWindow : Window {
     readonly Workspace workspace = new();
-    readonly Dictionary<int, TerminalPane> panes = [];
+    readonly Dictionary<int, Pane> panes = [];
     readonly List<Sizer> dividers = [];
     readonly ObservableCollection<RowItem> rows = [];
     readonly FileSystemWatcher watcher;
@@ -175,6 +175,7 @@ public sealed partial class MainWindow : Window {
         } else {
             menu.Items.Add(Item(T("Connect"), () => Show(row.Id, row.Name)));
             menu.Items.Add(Item(T("New tab"), () => { workspace.OpenTab(row.Id, row.Name); }));
+            menu.Items.Add(Item(T("Files of the host"), () => workspace.ShowFiles(row.Id, row.Name), "Ctrl+Shift+O"));
             if (workspace.FocusedPane != 0) {
                 menu.Items.Add(Item(T("Split side by side"), () => workspace.Split(row.Id, row.Name, true)));
                 menu.Items.Add(Item(T("Split top and bottom"), () => workspace.Split(row.Id, row.Name, false)));
@@ -256,7 +257,8 @@ public sealed partial class MainWindow : Window {
             FocusPane();
     }
 
-    TerminalPane? Focused => panes.GetValueOrDefault(workspace.FocusedPane);
+    Pane? Focused => panes.GetValueOrDefault(workspace.FocusedPane);
+    TerminalPane? FocusedTerminal => Focused as TerminalPane;
 
     public void FocusPane() {
         if (Focused is { } pane)
@@ -268,7 +270,9 @@ public sealed partial class MainWindow : Window {
     void Sync() {
         var placed = workspace.Panes;
         foreach (var p in placed.Where(p => !panes.ContainsKey(p.Id))) {
-            var pane = new TerminalPane(p.Id, p.Host, Hosts.NameOf(p.Host, p.Name));
+            Pane pane = p.Files
+                ? new FilesPane(p.Id, p.Host, Hosts.NameOf(p.Host, p.Name), (DataTemplate)Root.Resources["FileTemplate"])
+                : new TerminalPane(p.Id, p.Host, Hosts.NameOf(p.Host, p.Name));
             pane.Entered += t => workspace.FocusPane(t.PaneId);
             pane.LiveChanged += t => {
                 workspace.SetLive(t.PaneId, t.Live);
@@ -277,7 +281,8 @@ public sealed partial class MainWindow : Window {
             pane.CloseRequested += t => _ = ClosePane(t);
             pane.CheckKeyRequested += t => _ = CheckKey(t);
             pane.ShortcutPressed += (_, key) => Do(key);
-            pane.MenuRequested += ShowTerminalMenu;
+            if (pane is TerminalPane terminal)
+                terminal.MenuRequested += ShowTerminalMenu;
             panes[p.Id] = pane;
             PaneCanvas.Children.Add(pane);
         }
@@ -293,13 +298,18 @@ public sealed partial class MainWindow : Window {
         while (Tabs.TabItems.Count > tabs.Count)
             Tabs.TabItems.RemoveAt(Tabs.TabItems.Count - 1);
         while (Tabs.TabItems.Count < tabs.Count)
-            Tabs.TabItems.Add(new TabViewItem { IconSource = new FontIconSource { Glyph = "\xE756" } });
+            Tabs.TabItems.Add(new TabViewItem());
         for (var i = 0; i < tabs.Count; i++) {
             var item = (TabViewItem)Tabs.TabItems[i];
+            var glyph = tabs[i].Files ? "\xE8B7" : "\xE756";
+            if ((item.IconSource as FontIconSource)?.Glyph != glyph)
+                item.IconSource = new FontIconSource { Glyph = glyph };
             var name = Hosts.NameOf(tabs[i].Host, tabs[i].Name);
+            if (tabs[i].Files)
+                name = T("%1: files", name);
             if (!Equals(item.Header, name))
                 item.Header = name;
-            item.Opacity = tabs[i].Live ? 1 : 0.6;
+            item.Opacity = tabs[i].Live || tabs[i].Files ? 1 : 0.6;
         }
         Tabs.SelectedIndex = workspace.CurrentTab;
         syncingTabs = false;
@@ -394,22 +404,35 @@ public sealed partial class MainWindow : Window {
         return false;
     }
 
-    async Task ClosePane(TerminalPane pane) =>
+    async Task ClosePane(Pane pane) {
+        if (pane is FilesPane) {
+            if (await StopTransfers(pane.Live))
+                workspace.ClosePane(pane.PaneId);
+            return;
+        }
         await HangUpThen(pane.Live ? 1 : 0, Hosts.NameOf(pane.HostId, pane.HostName), () => workspace.ClosePane(pane.PaneId));
+    }
+
+    // Whether there are none, or they may stop.
+    async Task<bool> StopTransfers(bool any) =>
+        !any || await Dialogs.Ask(Root.XamlRoot, T("Files are still being transferred. Stop that?"), T("Stop"));
 
     async Task CloseTab(int index) {
         if (index < 0 || index >= workspace.Tabs.Count)
             return;
         var tab = workspace.Tabs[index];
-        await HangUpThen(workspace.LiveIn(index), Hosts.NameOf(tab.Host, tab.Name), () => workspace.CloseTab(index));
+        if (await StopTransfers(workspace.TransfersIn(index)))
+            await HangUpThen(workspace.LiveIn(index), Hosts.NameOf(tab.Host, tab.Name), () => workspace.CloseTab(index));
     }
 
     async void OnClosing(Microsoft.UI.Windowing.AppWindow sender, Microsoft.UI.Windowing.AppWindowClosingEventArgs e) {
-        if (leaving || workspace.LiveCount == 0) {
+        if (leaving || workspace.LiveCount == 0 && !workspace.TransfersIn(-1)) {
             Shutdown();
             return;
         }
         e.Cancel = true;
+        if (!await StopTransfers(workspace.TransfersIn(-1)))
+            return;
         var first = workspace.LiveHosts.FirstOrDefault();
         if (await HangUpThen(workspace.LiveCount, Hosts.NameOf(first.Key ?? "", first.Value ?? ""), () => leaving = true))
             Close();
@@ -422,7 +445,7 @@ public sealed partial class MainWindow : Window {
         Molo.Sessions.Dispose();
     }
 
-    async Task CheckKey(TerminalPane pane) {
+    async Task CheckKey(Pane pane) {
         if (pane.KeyChanged is not { } key)
             return;
         if (!await Dialogs.ChangedKey(Root.XamlRoot, key, Hosts.NameOf(pane.HostId, pane.HostName)))
@@ -517,6 +540,14 @@ public sealed partial class MainWindow : Window {
         case "Ctrl+Shift+N":
             _ = EditHost("");
             return true;
+        case "Ctrl+Shift+O":
+            if (HostList.FocusState != FocusState.Unfocused || Search.FocusState != FocusState.Unfocused || pane == null) {
+                if (Picked is not { } picked)
+                    return false;
+                workspace.ShowFiles(picked.Id, picked.Name);
+            } else if (known)
+                workspace.ShowFiles(host, hostName);
+            return true;
         case "Ctrl+Shift+E":
             if (HostList.FocusState != FocusState.Unfocused || Search.FocusState != FocusState.Unfocused ? Picked is { } p && Go(() => _ = EditHost(p.Id)) : known && Go(() => _ = EditHost(host)))
                 return true;
@@ -553,9 +584,9 @@ public sealed partial class MainWindow : Window {
         case "Ctrl+Shift+Right": workspace.MoveFocus(Direction.Right); return true;
         case "Ctrl+Shift+Up": workspace.MoveFocus(Direction.Up); return true;
         case "Ctrl+Shift+Down": workspace.MoveFocus(Direction.Down); return true;
-        case "Ctrl+Shift+C": _ = pane.Copy(); return true;
-        case "Ctrl+Shift+V": _ = pane.Paste(); return true;
-        case "Ctrl+Shift+K": if (pane.Live) _ = TypePassword(pane); return true;
+        case "Ctrl+Shift+C": if (pane is TerminalPane c) _ = c.Copy(); return true;
+        case "Ctrl+Shift+V": if (pane is TerminalPane v) _ = v.Paste(); return true;
+        case "Ctrl+Shift+K": if (pane is TerminalPane { Live: true } k) _ = TypePassword(k); return true;
         case "Ctrl+Shift+R": pane.Reconnect(); return true;
         case "Ctrl+Shift+W": _ = ClosePane(pane); return true;
         }
@@ -577,6 +608,7 @@ public sealed partial class MainWindow : Window {
             ("Ctrl+Shift+F", T("Search hosts")),
             ("Ctrl+Shift+N", T("New host")),
             ("Ctrl+Shift+E", T("Edit host")),
+            ("Ctrl+Shift+O", T("Files of the host")),
             ("Ctrl+Shift+T", T("New tab")),
             ("Ctrl+Shift+D", T("Split side by side")),
             ("Ctrl+Shift+S", T("Split top and bottom")),
@@ -610,7 +642,10 @@ public sealed partial class MainWindow : Window {
         panes = workspace.Panes.Select(p => new { p.Id, p.Host, p.Shown, p.Focused, p.Live, area = $"{p.Area.X:0.##} {p.Area.Y:0.##} {p.Area.Width:0.##} {p.Area.Height:0.##}" }),
         rows = rows.Select(r => (r.IsFolder ? "[" + r.Name + "]" : r.Name) + (r.Live ? " *" : "")),
         dialogs = Dialogs.Open,
+        files = (Focused as FilesPane)?.State(),
     };
+
+    public Task<object> Files(string verb, string rest) => Focused is FilesPane f ? f.Dev(verb, rest) : Task.FromResult<object>(false);
 
     public bool OpenByName(string name) {
         var host = Hosts.Store.Hosts.FirstOrDefault(h => h.Name == name || h.Id == name);
@@ -620,7 +655,7 @@ public sealed partial class MainWindow : Window {
         return true;
     }
 
-    public Task<string> Screen() => Focused?.Screen() ?? Task.FromResult("");
-    public Task<string> Eval(string script) => Focused?.Eval(script) ?? Task.FromResult("");
-    public void Type(string text) => Focused?.Type(text);
+    public Task<string> Screen() => FocusedTerminal?.Screen() ?? Task.FromResult("");
+    public Task<string> Eval(string script) => FocusedTerminal?.Eval(script) ?? Task.FromResult("");
+    public void Type(string text) => FocusedTerminal?.Type(text);
 }

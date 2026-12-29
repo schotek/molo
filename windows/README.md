@@ -21,6 +21,13 @@ says how far its connection is, and once it ends, why, with a way to connect
 again or to look at a server's changed key. Logging in asks in the window: a new
 server's key, a password, a key's passphrase, a second factor.
 
+A host's files (Ctrl+Shift+O) open in two panels, this computer on the left,
+with the keys of a two-panel manager: F2 renames, F3 views, F5 copies to the
+other side, F7 makes a folder, F8 deletes (to the Recycle Bin on this computer).
+Files dragged in from Explorer go to the server. Transfers queue up under the
+panels, with their speed and what is left, and can be stopped; a download
+appears under its name only once it is whole.
+
 Strings come from Linux's catalogs (`src/i18n`) as they are; `src/Molo.App/i18n`
 adds what only Windows says.
 
@@ -47,6 +54,7 @@ The development pipe is compiled into Debug builds only.
 | `Ssh/TerminalSession` | One shell on a host's shared connection: output, input, size, how it ended |
 | `Tabs/Workspace` | Tabs and their splits, as fractions of the window; focus by direction |
 | `Store/HostBook` | The side list, search without accents, saving and deleting hosts and folders |
+| `FileManager/` | The two panels' folders, this computer's side, a host's side with its queue of transfers |
 | `Text/Translator` | Linux's JSON catalogs, with their plural rules |
 
 SFTP needs internals of SSH.NET, made visible with Krafs.Publicizer; the version

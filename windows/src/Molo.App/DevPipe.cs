@@ -38,6 +38,9 @@ static class DevPipe {
                     "press" => await OnUi(window, () => Task.FromResult<object>(Press(rest))),
                     "fill" => await OnUi(window, () => Task.FromResult<object>(Fill(rest))),
                     "click" => await OnUi(window, () => Task.FromResult<object>(Click(window, rest))),
+                    // go local|remote <path>, pick local|remote <a|b>, fkey F5
+                    "go" or "pick" => await OnUi(window, () => window.Files(verb, rest)),
+                    "fkey" => await OnUi(window, () => window.Files("press", rest)),
                     _ => await OnUi(window, () => Task.FromResult(window.State())),
                 };
                 await writer.WriteLineAsync(JsonSerializer.Serialize(answer));

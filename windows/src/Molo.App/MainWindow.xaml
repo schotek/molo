@@ -29,6 +29,20 @@
           <TextBlock Text="{x:Bind Count}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
         </StackPanel>
       </DataTemplate>
+      <DataTemplate x:Key="FileTemplate" x:DataType="local:FileRow">
+        <Grid ColumnSpacing="12" Padding="0,2" Opacity="{x:Bind Opacity}">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto" />
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="Auto" />
+            <ColumnDefinition Width="Auto" />
+          </Grid.ColumnDefinitions>
+          <FontIcon Glyph="{x:Bind Glyph}" FontSize="16" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+          <TextBlock Grid.Column="1" Text="{x:Bind Name}" FontWeight="{x:Bind Weight}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+          <TextBlock Grid.Column="2" Text="{x:Bind Size}" MinWidth="76" TextAlignment="Right" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+          <TextBlock Grid.Column="3" Text="{x:Bind Modified}" MinWidth="110" TextAlignment="Right" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+        </Grid>
+      </DataTemplate>
       <local:RowTemplates x:Key="RowTemplates" Host="{StaticResource HostTemplate}" Folder="{StaticResource FolderTemplate}" />
     </Grid.Resources>
     <Grid.ColumnDefinitions>
