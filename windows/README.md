@@ -34,6 +34,12 @@ again, more slowly each time; one that never came up says why. Closing the windo
 leaves them on, with Molo's icon in the notification area; Molo ends with the
 last of them, or from that icon's menu.
 
+Under the panes, a thin line tells how busy the server in front is (processor,
+memory, swap, disks) and how fast its connection goes. The numbers come from a
+script that runs on the server over the connection its terminals or files have
+open, as on Linux; Molo never logs in for them. A tunnel's pane draws what went
+through it over the last minute.
+
 Strings come from Linux's catalogs (`src/i18n`) as they are; `src/Molo.App/i18n`
 adds what only Windows says.
 
@@ -61,6 +67,8 @@ The development pipe is compiled into Debug builds only.
 | `Tabs/Workspace` | Tabs and their splits, as fractions of the window; focus by direction |
 | `Store/HostBook` | The side list, search without accents, saving and deleting hosts and folders |
 | `FileManager/` | The two panels' folders, this computer's side, a host's side with its queue of transfers |
+| `Stats/StatsReader`, `Stats/ServerStats` | The statistics script, what it prints, and running it over an open connection |
+| `Stats/Traffic` | Speed and the last minute, from a connection's counters |
 | `Tunnels/TunnelRunner` | The tunnels, each on its own connection; their state, and trying again |
 | `Store/HostBookTunnels` | Saving and deleting tunnels, as the dialog does |
 | `Text/Translator` | Linux's JSON catalogs, with their plural rules |

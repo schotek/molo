@@ -61,10 +61,13 @@ public sealed partial class TunnelPane : Pane {
     readonly TextBlock name = new() { FontSize = 20, TextTrimming = TextTrimming.CharacterEllipsis };
     readonly TextBlock route = new() { TextTrimming = TextTrimming.CharacterEllipsis };
     readonly TextBlock note = new() { TextWrapping = TextWrapping.Wrap };
-    readonly TextBlock received = new() { FontSize = 28 }, sent = new() { FontSize = 28 }, total = new() { FontSize = 20 };
+    readonly TextBlock total = new() { FontSize = 20, HorizontalAlignment = HorizontalAlignment.Right };
+    readonly StackPanel totals = new() { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+    readonly TrafficGraph down = new("↓ " + T("Received"), true) { Height = 150 }, up = new("↑ " + T("Sent"), false) { Height = 150 };
+    readonly Molo.Stats.Traffic traffic = new();
     readonly Button toggle = new();
     readonly DispatcherTimer ticks = new() { Interval = TimeSpan.FromSeconds(1) };
-    readonly ScrollViewer scroll = new();
+    readonly ScrollViewer scroll = new() { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, HorizontalScrollMode = ScrollMode.Disabled };
 
     public string TunnelId { get; }
     public override bool Live => false;
@@ -74,38 +77,28 @@ public sealed partial class TunnelPane : Pane {
         IsTabStop = true;
         var muted = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
         route.Foreground = muted;
-        var column = new StackPanel { Spacing = 14, Padding = new Thickness(24, 20, 24, 20), MaxWidth = 760, HorizontalAlignment = HorizontalAlignment.Left };
+        var column = new StackPanel { Spacing = 14, Padding = new Thickness(24, 20, 24, 20), MaxWidth = 900, HorizontalAlignment = HorizontalAlignment.Left };
         var top = new Grid { ColumnSpacing = 16 };
         top.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        totals.Children.Add(new TextBlock { Text = T("Transferred in all"), Foreground = muted, Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"], HorizontalAlignment = HorizontalAlignment.Right });
+        totals.Children.Add(total);
+        SetColumn(totals, 1);
+        top.Children.Add(totals);
         var titles = new StackPanel { Spacing = 2 };
         titles.Children.Add(name);
         titles.Children.Add(route);
         top.Children.Add(titles);
         toggle.VerticalAlignment = VerticalAlignment.Center;
         toggle.Click += (_, _) => { if (App.Current!.Tunnels.Row(TunnelId) is { } r) TunnelItem.Switched?.Invoke(new TunnelItem(r), !r.On); };
-        SetColumn(toggle, 1);
+        SetColumn(toggle, 2);
         top.Children.Add(toggle);
         column.Children.Add(top);
         column.Children.Add(note);
-        var numbers = new Grid { ColumnSpacing = 40, RowSpacing = 2 };
-        for (var i = 0; i < 3; i++)
-            numbers.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        numbers.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        numbers.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        void Number(int at, string title, TextBlock value) {
-            var label = new TextBlock { Text = title, Foreground = muted, Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"] };
-            SetColumn(label, at);
-            SetColumn(value, at);
-            SetRow(value, 1);
-            numbers.Children.Add(label);
-            numbers.Children.Add(value);
-        }
-        Number(0, "↓ " + T("Received"), received);
-        Number(1, "↑ " + T("Sent"), sent);
-        Number(2, T("Transferred in all"), total);
-        total.VerticalAlignment = VerticalAlignment.Bottom;
-        column.Children.Add(numbers);
+        column.Children.Add(down);
+        column.Children.Add(up);
+        column.Children.Add(new TextBlock { Text = T("With what SSH itself adds. The graphs start when this is opened, the totals when the tunnel connected."), FontSize = 11, Foreground = muted, TextWrapping = TextWrapping.Wrap });
         scroll.Content = column;
         Children.Add(scroll);
         Children.Add(focusLine);
@@ -139,9 +132,11 @@ public sealed partial class TunnelPane : Pane {
         note.Visibility = note.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         note.Foreground = (Brush)Application.Current.Resources[failed ? "SystemFillColorCriticalBrush" : "TextFillColorPrimaryBrush"];
         var known = row.State == TunnelState.Running;
-        received.Text = known ? Units.Size(row.Received) : "–";
-        sent.Text = known ? Units.Size(row.Sent) : "–";
-        total.Text = known ? Units.Size(row.Received + row.Sent) : "–";
+        traffic.Measure(known ? (row.Received, row.Sent) : null, Environment.TickCount64);
+        totals.Visibility = known ? Visibility.Visible : Visibility.Collapsed;
+        total.Text = Units.Size(row.Received + row.Sent);
+        down.Show(traffic.Samples, traffic.Known ? traffic.Down : -1, known ? row.Received : -1);
+        up.Show(traffic.Samples, traffic.Known ? traffic.Up : -1, known ? row.Sent : -1);
     }
 
     public override void SetFocused(bool focused, bool showLine) => ShowLine(focused && showLine);

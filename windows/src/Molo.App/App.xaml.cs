@@ -5,6 +5,7 @@ using Molo.Ssh;
 using Molo.Store;
 using Molo.Text;
 using Molo.Tunnels;
+using Molo.Stats;
 
 namespace Molo.App;
 
@@ -17,6 +18,7 @@ public partial class App : Application {
     public SessionPool Sessions { get; private set; } = null!;
     public IKeyring Keyring { get; } = new CredentialKeyring();
     public TunnelRunner Tunnels { get; private set; } = null!;
+    public ServerStats Stats { get; private set; } = null!;
     MainWindow? window;
 
     public App() {
@@ -44,6 +46,7 @@ public partial class App : Application {
                 string.Equals(h.Address, address, StringComparison.OrdinalIgnoreCase) && h.Port == port && (user.Length == 0 || h.Username == user))?.Identity ?? "",
         };
         Sessions = new SessionPool(connector);
+        Stats = new ServerStats(Sessions);
         Tunnels = new TunnelRunner(() => Hosts.Store, (request, cancel) => connector.ConnectAsync(request, null, cancel));
         Tunnels.Opened += tunnel => {
             if (!tunnel.Remote && tunnel.Browser)

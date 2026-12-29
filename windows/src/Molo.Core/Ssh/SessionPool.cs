@@ -28,6 +28,24 @@ public sealed class SessionPool : IDisposable {
             return entries.TryGetValue(key, out var e) && e.Connection?.IsConnected == true;
     }
 
+    // A host's connection only while it is open: for what never logs in by itself.
+    public Lease? TryLease(string key) {
+        lock (gate) {
+            if (!entries.TryGetValue(key, out var entry) || entry.Connection is not { IsConnected: true } open)
+                return null;
+            entry.Linger?.Dispose();
+            entry.Linger = null;
+            entry.Leases++;
+            return new Lease(this, key, open);
+        }
+    }
+
+    // What has gone over a host's connection, or null while there is none.
+    public (long Received, long Sent)? Traffic(string key) {
+        lock (gate)
+            return entries.TryGetValue(key, out var e) && e.Connection is { IsConnected: true } c ? (c.Received, c.Sent) : null;
+    }
+
     public async Task<Lease> AcquireAsync(string key, ConnectRequest request, IProgress<ConnectPhase>? progress = null, CancellationToken cancel = default) {
         Task<Connection> pending;
         lock (gate) {

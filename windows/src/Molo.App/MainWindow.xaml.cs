@@ -122,6 +122,22 @@ public sealed partial class MainWindow : Window {
             (T("Stop the tunnels and quit"), Quit),
         ];
         TunnelsChanged();
+        statsBar = new StatsBar(Molo.Stats, Molo.Sessions);
+        Grid.SetRow(statsBar, 1);
+        PaneHost.Children.Add(statsBar);
+        WatchStats();
+    }
+
+    StatsBar? statsBar;
+
+    // The server in front, while there is a connection to ask over: a live
+    // terminal's, or the files'.
+    void WatchStats() {
+        if (Molo.Stats == null)
+            return;
+        var f = workspace.Panes.FirstOrDefault(p => p.Focused);
+        Molo.Stats.Host = f != null && f.Host.Length > 0 && (f.Files || f.Live) ? f.Host : "";
+        statsBar?.Refresh();
     }
 
     void ShowNotice(string message) {
@@ -515,6 +531,7 @@ public sealed partial class MainWindow : Window {
         TitleText.Text = Title;
         Empty.Visibility = placed.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         MarkLive();
+        WatchStats();
         if (focused != focusedBefore) {
             focusedBefore = focused;
             // The last terminal is gone, and the keyboard with it.
@@ -672,6 +689,7 @@ public sealed partial class MainWindow : Window {
         foreach (var pane in panes.Values)
             pane.Close();
         watcher.Dispose();
+        Molo.Stats?.Dispose();
         Molo.Sessions.Dispose();
     }
 
@@ -882,6 +900,7 @@ public sealed partial class MainWindow : Window {
         side = listsTunnels ? "tunnels" : "hosts",
         tunnels = Molo.Tunnels?.All().Select(t => new { t.Id, t.Name, t.From, t.To, state = t.State.ToString(), t.Error }),
         visible = AppWindow.IsVisible,
+        stats = Molo.Stats?.Host + " " + statsBar?.Describe(),
     };
 
     public Task<object> Files(string verb, string rest) => Focused is FilesPane f ? f.Dev(verb, rest) : Task.FromResult<object>(false);
