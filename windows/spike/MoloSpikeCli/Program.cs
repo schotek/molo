@@ -12,7 +12,7 @@ case "config" when args.Length == 5:
     File.WriteAllText(path, JsonSerializer.Serialize(new { Host = args[1], Port = int.Parse(args[2]), User = args[3], Key = Path.GetFullPath(args[4]) }));
     Console.WriteLine("Written to " + path);
     return 0;
-case "status" or "show" or "hide" or "quit" or "screen" or "type":
+case "status" or "show" or "hide" or "quit" or "screen" or "type" or "js":
     try {
         using var pipe = new NamedPipeClientStream(".", "molo-spike", PipeDirection.InOut, PipeOptions.CurrentUserOnly);
         pipe.Connect(2000);

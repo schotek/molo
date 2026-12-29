@@ -1,0 +1,32 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Everything Molo does without a window: hosts, passwords, backups, SSH. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RootNamespace>Molo</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Exact: Molo reaches into its internals (below), which may change in any release. -->
+    <PackageReference Include="SSH.NET" Version="[2026.0.1]" />
+    <PackageReference Include="Krafs.Publicizer" Version="2.3.0" PrivateAssets="all" />
+    <!-- One login per host: SFTP goes over the session the terminal opened, which
+         SSH.NET keeps internal. Each one has a test in SessionTests. -->
+    <Publicize Include="Renci.SshNet:Renci.SshNet.BaseClient.Session" />
+    <Publicize Include="Renci.SshNet:Renci.SshNet.BaseClient.ServiceFactory" />
+    <Publicize Include="Renci.SshNet:Renci.SshNet.ISession" />
+    <Publicize Include="Renci.SshNet:Renci.SshNet.IServiceFactory" />
+    <Publicize Include="Renci.SshNet:Renci.SshNet.ISubsystemSession" />
+    <Publicize Include="Renci.SshNet:Renci.SshNet.Sftp.ISftpSession" />
+    <Publicize Include="Renci.SshNet:Renci.SshNet.Sftp.ISftpResponseFactory" />
+    <Publicize Include="Renci.SshNet:Renci.SshNet.Sftp.SftpResponseFactory" />
+    <Publicize Include="Renci.SshNet:Renci.SshNet.Sftp.Flags" />
+    <Publicize Include="Renci.SshNet:Renci.SshNet.Sftp.SftpFileStream.OpenAsync" />
+    <Publicize Include="Renci.SshNet:Renci.SshNet.Sftp.SftpFileAttributes.Permissions" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Molo.Core.Tests" />
+  </ItemGroup>
+</Project>

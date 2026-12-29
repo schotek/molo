@@ -1,0 +1,72 @@
+{
+  "hosts": [
+    {
+      "local_id": 1,
+      "label": " Web ",
+      "address": "web.example.com ",
+      "ssh_config": {
+        "local_id": 10
+      }
+    },
+    {
+      "local_id": 2,
+      "label": "Telnet box",
+      "address": "10.0.0.9"
+    },
+    {
+      "local_id": 3,
+      "label": "",
+      "address": "bare.example.com",
+      "ssh_config": {
+        "local_id": 11
+      }
+    }
+  ],
+  "ssh_configs": [
+    {
+      "local_id": 10,
+      "port": 2222,
+      "identity": {
+        "local_id": 100
+      }
+    },
+    {
+      "local_id": 11
+    }
+  ],
+  "ssh_identities": [
+    {
+      "local_id": 100,
+      "username": "deploy",
+      "password": {
+        "secret": "k1"
+      }
+    }
+  ],
+  "pf_rules": [
+    {
+      "local_id": 50,
+      "label": "DB",
+      "host": {
+        "local_id": 1
+      },
+      "pf_type": "Local Rule",
+      "bound_address": "127.0.0.1",
+      "local_port": 15432,
+      "hostname": "localhost",
+      "remote_port": 5432
+    },
+    {
+      "local_id": 51,
+      "label": "Back",
+      "host": {
+        "local_id": 1
+      },
+      "pf_type": "Remote Rule",
+      "bound_address": "",
+      "local_port": 9000,
+      "hostname": "localhost",
+      "remote_port": 9000
+    }
+  ]
+}

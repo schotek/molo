@@ -7,7 +7,18 @@
 <style>
   html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
   #terminal { position: absolute; inset: 6px; }
-  .xterm-viewport { background: transparent !important; }
+  /* xterm.js scrolls with a scroll bar of its own; the browser's one on the
+     viewport moves nothing, so it goes. */
+  .xterm .xterm-viewport { background: transparent !important; scrollbar-width: none; }
+  /* Windows 11's scroll bar: a thin line that widens under the mouse. */
+  .xterm .xterm-scrollable-element > .scrollbar.vertical > .slider {
+    left: 8px !important; width: 3px !important; border-radius: 2px;
+    transition: left 120ms ease, width 120ms ease;
+  }
+  .xterm .xterm-scrollable-element > .scrollbar.vertical:hover > .slider,
+  .xterm .xterm-scrollable-element > .scrollbar.vertical > .slider.active {
+    left: 5px !important; width: 7px !important; border-radius: 4px;
+  }
 </style>
 </head>
 <body>

@@ -13,8 +13,10 @@ term.open(document.getElementById('terminal'));
 fit.fit();
 
 const themes = {
-  dark: { background: '#00000000', foreground: '#e6e6e6', cursor: '#e6e6e6', selectionBackground: '#264f78' },
-  light: { background: '#00000000', foreground: '#1f1f1f', cursor: '#1f1f1f', selectionBackground: '#add6ff' },
+  dark: { background: '#00000000', foreground: '#e6e6e6', cursor: '#e6e6e6', selectionBackground: '#264f78',
+    scrollbarSliderBackground: 'rgba(255,255,255,0.35)', scrollbarSliderHoverBackground: 'rgba(255,255,255,0.55)', scrollbarSliderActiveBackground: 'rgba(255,255,255,0.7)' },
+  light: { background: '#00000000', foreground: '#1f1f1f', cursor: '#1f1f1f', selectionBackground: '#add6ff',
+    scrollbarSliderBackground: 'rgba(0,0,0,0.3)', scrollbarSliderHoverBackground: 'rgba(0,0,0,0.5)', scrollbarSliderActiveBackground: 'rgba(0,0,0,0.65)' },
 };
 
 host.addEventListener('message', e => {

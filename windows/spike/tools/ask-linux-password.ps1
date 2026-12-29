@@ -1,0 +1,1 @@
+Start-Process cmd.exe -ArgumentList '/c', 'title Molo: heslo pro schotek@192.168.22.3 & echo Zadej heslo pro schotek@192.168.22.3 (ulozi se do Spravce povereni jako Molo-test/linux): & cmdkey /generic:Molo-test/linux /user:schotek /pass & timeout /t 3'

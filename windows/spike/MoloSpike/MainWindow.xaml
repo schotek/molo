@@ -6,7 +6,10 @@
     <MicaBackdrop />
   </Window.SystemBackdrop>
   <Grid RowDefinitions="32,*,Auto">
-    <TextBlock x:Name="Header" Margin="16,0" VerticalAlignment="Center" Style="{StaticResource CaptionTextBlockStyle}" Text="Molo" />
+    <StackPanel x:Name="Header" Orientation="Horizontal" Spacing="10" Padding="12,0" VerticalAlignment="Stretch">
+      <Image Source="ms-appx:///Assets/Square44x44Logo.targetsize-16.png" Width="16" Height="16" VerticalAlignment="Center" />
+      <TextBlock x:Name="HeaderText" VerticalAlignment="Center" Style="{StaticResource CaptionTextBlockStyle}" Text="Molo" />
+    </StackPanel>
     <WebView2 x:Name="Terminal" Grid.Row="1" Margin="8,4,8,0" DefaultBackgroundColor="Transparent" />
     <TextBlock x:Name="Status" Grid.Row="2" Margin="16,6" Style="{StaticResource CaptionTextBlockStyle}" Text="Connecting…" />
   </Grid>

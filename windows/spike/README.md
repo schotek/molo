@@ -10,7 +10,7 @@ a stock Windows install, so it can't rely on the optional OpenSSH client.
 | `SshProbe/` | Console probe: SSH.NET doing everything Molo does over one login |
 | `MoloSpike/` | WinUI 3 app: xterm.js in WebView2 on an SSH.NET shell, tray icon, packaged as MSIX |
 | `MoloSpikeCli/` | The console half of the package, `molo-spike.exe` by its execution alias |
-| `tools/` | A test sshd, logos, and register/launch/stop for the loose package |
+| `tools/` | A test sshd, icons from `share/molo.svg`, a screenshot, and register/launch/stop for the loose package |
 
 ## Results (2026-12-28, Windows 11 26100, x64)
 
@@ -32,6 +32,13 @@ Run it again:
 
     tools/test-sshd.sh <empty dir>            # leaves sshd on 127.0.0.1:2222
     dotnet run -c Release --project SshProbe -- 127.0.0.1 2222 $USERNAME <that dir>
+
+The test sshd runs as the signed-in user, in the desktop session. Every **exec**
+channel then starts a console of its own, which Windows hands to the default terminal:
+with Windows Terminal set as that, each command opens a window that fails with
+0x800700e8. Terminals (pty) and SFTP don't. Use it for those only, and run commands
+against a Linux server, or sshd as the Windows service (which needs admin to set up).
+It is no server for CI.
 
 ## What phase 1 has to take into account
 

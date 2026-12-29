@@ -58,7 +58,7 @@ public partial class App : Application {
         menu.Items.Add(new MenuFlyoutItem { Command = quit });
         tray = new TaskbarIcon {
             ToolTipText = "Molo",
-            IconSource = new GeneratedIconSource { Text = "M", Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.White), Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(255, 0, 120, 212)) },
+            IconSource = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri("ms-appx:///Assets/molo.ico")),
             LeftClickCommand = show,
             NoLeftClickDelay = true,
             ContextFlyout = menu,
@@ -83,6 +83,7 @@ public partial class App : Application {
                     "show" => Do(ShowWindow),
                     "hide" => Do(() => window!.DispatcherQueue.TryEnqueue(() => window.AppWindow.Hide())),
                     "screen" => new { screen = await OnUi(() => window!.Screen()) },
+                    { } c when c.StartsWith("js ") => new { result = await OnUi(() => window!.Eval(c[3..])) },
                     { } c when c.StartsWith("type ") => new { ok = await OnUi(async () => { await window!.Type(c[5..].Replace("\\r", "\r")); return "typed"; }) },
                     "quit" => Do(() => window!.DispatcherQueue.TryEnqueue(Quit)),
                     _ => await Status(),

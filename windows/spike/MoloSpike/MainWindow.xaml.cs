@@ -26,6 +26,7 @@ public sealed partial class MainWindow : Window {
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(Header);
         AppWindow.Resize(new Windows.Graphics.SizeInt32(1100, 700));
+        AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "molo.ico"));
         // Closing the window leaves the tunnels up, in the notification area.
         AppWindow.Closing += (_, e) => {
             if (App.Current?.Quitting == true) return;
@@ -42,6 +43,8 @@ public sealed partial class MainWindow : Window {
     public async Task<string> Screen() =>
         JsonSerializer.Deserialize<string>(await Terminal.CoreWebView2.ExecuteScriptAsync("screenText()")) ?? "";
 
+    public async Task<string> Eval(string script) => await Terminal.CoreWebView2.ExecuteScriptAsync(script);
+
     public async Task Type(string text) =>
         await Terminal.CoreWebView2.ExecuteScriptAsync("typeText(" + JsonSerializer.Serialize(text) + ")");
 
@@ -52,7 +55,9 @@ public sealed partial class MainWindow : Window {
     }
 
     async Task StartTerminal() {
-        await Terminal.EnsureCoreWebView2Async();
+        // Windows 11's thin scroll bars that show up on hover, instead of Chromium's.
+        var options = new CoreWebView2EnvironmentOptions { ScrollBarStyle = CoreWebView2ScrollbarStyle.FluentOverlay };
+        await Terminal.EnsureCoreWebView2Async(await CoreWebView2Environment.CreateWithOptionsAsync(null, null, options));
         var web = Terminal.CoreWebView2;
         web.Settings.AreDevToolsEnabled = false;
         web.Settings.AreDefaultContextMenusEnabled = false;
@@ -88,7 +93,7 @@ public sealed partial class MainWindow : Window {
             var path = Path.Combine(ApplicationData.Current.LocalFolder.Path, "spike.json");
             if (!File.Exists(path)) throw new Exception("No host yet: run molo-spike config <host> <port> <user> <key file>");
             var c = JsonSerializer.Deserialize<Config>(await File.ReadAllTextAsync(path))!;
-            Header.Text = $"Molo · {c.User}@{c.Host}:{c.Port}";
+            HeaderText.Text = $"Molo · {c.User}@{c.Host}:{c.Port}";
             await Task.Run(() => {
                 relay = Relay.Direct(c.Host, c.Port);
                 var info = new ConnectionInfo("127.0.0.1", relay.Port, c.User, new PrivateKeyAuthenticationMethod(c.User, new PrivateKeyFile(c.Key)));

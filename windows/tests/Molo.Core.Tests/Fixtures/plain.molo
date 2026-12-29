@@ -1,0 +1,52 @@
+{
+    "format": "molo-export",
+    "hosts": [
+        {
+            "address": "server.example.org",
+            "ai": true,
+            "folder": "  Home\tlab  ",
+            "id": "a1b2",
+            "identity": "id-1",
+            "label": "Server",
+            "port": 22,
+            "username": "admin"
+        },
+        {
+            "address": "bad address",
+            "id": "broken",
+            "port": 22
+        },
+        {
+            "address": "x.example.org",
+            "id": "no/slashes",
+            "port": 22
+        }
+    ],
+    "knownHosts": "server.example.org ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHJ+Yi5iDbTH/P98yb6lYZPzXZ/x6rV2db/xShAhM5yg\n*.example.org ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHJ+Yi5iDbTH/P98yb6lYZPzXZ/x6rV2db/xShAhM5yg\n",
+    "passwords": {
+        "id-1": "secret",
+        "two-lines": "a\nb"
+    },
+    "tunnels": [
+        {
+            "bindAddress": "127.0.0.1",
+            "bindPort": 8080,
+            "host": "a1b2",
+            "id": "t1",
+            "label": "Web",
+            "remote": false,
+            "targetAddress": "localhost",
+            "targetPort": 80,
+            "unverified": false
+        },
+        {
+            "bindAddress": "127.0.0.1",
+            "bindPort": 8081,
+            "host": "nobody",
+            "id": "t2",
+            "targetAddress": "localhost",
+            "targetPort": 81
+        }
+    ],
+    "version": 1
+}

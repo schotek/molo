@@ -27,7 +27,7 @@
   <ItemGroup>
     <Compile Include="..\SshProbe\Relay.cs" Link="Relay.cs" />
     <Content Include="Terminal\**" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="Assets\**" />
+    <Content Include="Assets\**" CopyToOutputDirectory="PreserveNewest" />
     <!-- The command line, molo-spike.exe, is a console program of its own in the same package. -->
     <Content Include="..\MoloSpikeCli\bin\$(Platform)\$(Configuration)\net10.0-windows10.0.19041.0\$(RuntimeIdentifier)\MoloSpikeCli.*" Exclude="**\*.pdb" CopyToOutputDirectory="PreserveNewest" Link="%(Filename)%(Extension)" />
   </ItemGroup>
